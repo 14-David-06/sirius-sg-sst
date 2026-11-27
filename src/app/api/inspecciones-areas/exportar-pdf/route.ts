@@ -1,14 +1,29 @@
 import { NextRequest, NextResponse } from "next/server";
-import fs from "fs";
-import path from "path";
 import crypto from "crypto";
 import { jsPDF } from "jspdf";
-import autoTable from "jspdf-autotable";
+import autoTable, { type CellInput } from "jspdf-autotable";
 import {
   airtableSGSSTConfig,
   getSGSSTUrl,
   getSGSSTHeaders,
 } from "@/infrastructure/config/airtableSGSST";
+import { SIN_DATO_PDF, formatearFecha } from "@/lib/documentos/estandar";
+import { FORMATOS, nombreArchivo, type FormatoControlado } from "@/lib/documentos/listadoMaestro";
+import {
+  ESTILO_CELDA_ENCABEZADO,
+  Y_CONTENIDO,
+  aplicarMembreteYPie,
+  asegurarEspacio,
+  bloqueFirmas,
+  celdaPdf,
+  estiloResultado,
+  finTabla,
+  opcionesTabla,
+  parrafo,
+  tablaDatos,
+  textoPdf,
+  tituloSeccion,
+} from "@/lib/documentos/pdf";
 
 // ══════════════════════════════════════════════════════════
 // AES-256-CBC Decryption para firmas
@@ -105,23 +120,14 @@ interface InspeccionCompleta {
 }
 
 // ══════════════════════════════════════════════════════════
-// Colores (RGB)
-// ══════════════════════════════════════════════════════════
-const COLORS = {
-  HEADER_BLUE: [141, 180, 226] as [number, number, number], // #8DB4E2
-  WHITE: [255, 255, 255] as [number, number, number],
-  BLACK: [0, 0, 0] as [number, number, number],
-  LIGHT_GRAY: [242, 242, 242] as [number, number, number],
-};
-
-// ══════════════════════════════════════════════════════════
 // Códigos de Formato por Área
 // ══════════════════════════════════════════════════════════
-const FORMATO_AREA: Record<string, { codigo: string; nombre: string }> = {
-  Pirólisis: { codigo: "FT-SST-060", nombre: "FORMATO INSPECCIÓN ÁREA PLANTA DE PIRÓLISIS" },
-  Laboratorio: { codigo: "FT-SST-061", nombre: "FORMATO INSPECCIÓN ÁREA LABORATORIO" },
-  Bodega: { codigo: "FT-SST-062", nombre: "FORMATO INSPECCIÓN ÁREA BODEGA" },
-  Administrativa: { codigo: "FT-SST-063", nombre: "FORMATO INSPECCIÓN ÁREA ADMINISTRATIVA" },
+// Códigos del Listado Maestro: src/lib/documentos/listadoMaestro.ts
+const FORMATO_AREA: Record<string, FormatoControlado> = {
+  Pirólisis: FORMATOS.INSPECCION_AREA_PIROLISIS,
+  Laboratorio: FORMATOS.INSPECCION_AREA_LABORATORIO,
+  Bodega: FORMATOS.INSPECCION_AREA_BODEGA,
+  Administrativa: FORMATOS.INSPECCION_AREA_ADMINISTRATIVA,
 };
 
 // ══════════════════════════════════════════════════════════
@@ -153,23 +159,6 @@ async function fetchAllRecords(
   return all;
 }
 
-function formatFechaLarga(iso: string | undefined | null): string {
-  if (!iso) return "";
-  try {
-    // Airtable entrega fechas solo-dia (YYYY-MM-DD) que JS interpreta como medianoche UTC;
-    // anadir mediodia evita que el informe muestre un dia menos en America/Bogota
-    const date = iso.includes("T") ? new Date(iso) : new Date(iso + "T12:00:00");
-    return date.toLocaleDateString("es-CO", {
-      timeZone: "America/Bogota",
-      day: "2-digit",
-      month: "2-digit",
-      year: "numeric",
-    });
-  } catch {
-    return iso;
-  }
-}
-
 // Ordenar categorías según el formato oficial
 const CATEGORIA_ORDER = [
   "Condiciones Locativas",
@@ -192,171 +181,57 @@ function sortCategorias(categorias: string[]): string[] {
   });
 }
 
+/** Formato del Listado Maestro que corresponde al área inspeccionada. */
+function formatoDeArea(area: string): FormatoControlado {
+  return (
+    FORMATO_AREA[area] ?? {
+      // Un área nueva conserva el código de la plantilla general de áreas
+      // hasta que el custodio le asigne uno propio en el FT-SST-055.
+      ...FORMATOS.INSPECCION_AREA_PIROLISIS,
+      titulo: `Inspección de Área: ${area}`,
+    }
+  );
+}
+
 // ══════════════════════════════════════════════════════════
-// Generar PDF con formato institucional
+// Generar PDF con formato institucional (PRC-SST-001 v02)
 // ══════════════════════════════════════════════════════════
-function generarPDFInspeccion(insp: InspeccionCompleta, logoBase64: string | null): Buffer {
+function generarPDFInspeccion(insp: InspeccionCompleta): Buffer {
   const doc = new jsPDF({
     orientation: "portrait",
     unit: "mm",
     format: "letter",
+    compress: true,
   });
 
-  const pageWidth = doc.internal.pageSize.getWidth();
-  const pageHeight = doc.internal.pageSize.getHeight();
-  const margin = 15;
-  const contentWidth = pageWidth - 2 * margin;
-  let currentY = margin;
+  let y = Y_CONTENIDO;
 
-  const formatoArea = FORMATO_AREA[insp.area] || {
-    codigo: "FT-SST-060",
-    nombre: `FORMATO INSPECCIÓN ÁREA ${insp.area.toUpperCase()}`,
-  };
-
-  // ═══════════════════════════════════════════════════════
-  // ENCABEZADO INSTITUCIONAL
-  // ═══════════════════════════════════════════════════════
-  const headerHeight = 22;
-  const logoWidth = 35;
-  const codigoWidth = 50;
-  const empresaWidth = contentWidth - logoWidth - codigoWidth;
-
-  // Fondo azul para encabezado
-  doc.setFillColor(...COLORS.HEADER_BLUE);
-  doc.rect(margin, currentY, contentWidth, headerHeight, "F");
-  doc.setDrawColor(...COLORS.BLACK);
-  doc.rect(margin, currentY, contentWidth, headerHeight, "S");
-
-  // Logo
-  doc.setFillColor(...COLORS.WHITE);
-  doc.rect(margin, currentY, logoWidth, headerHeight, "F");
-  doc.rect(margin, currentY, logoWidth, headerHeight, "S");
-  if (logoBase64) {
-    try {
-      doc.addImage(logoBase64, "PNG", margin + 5, currentY + 3, 25, 16);
-    } catch { /* ignore */ }
-  }
-
-  // Columna central: Empresa + NIT + Formato
-  const empresaX = margin + logoWidth;
-  doc.rect(empresaX, currentY, empresaWidth, headerHeight / 3, "S");
-  doc.setFontSize(9);
-  doc.setFont("helvetica", "bold");
-  doc.setTextColor(...COLORS.BLACK);
-  doc.text("SIRIUS REGENERATIVE SOLUTIONS S.A.S. ZOMAC", empresaX + empresaWidth / 2, currentY + 5, { align: "center" });
-
-  doc.rect(empresaX, currentY + headerHeight / 3, empresaWidth, headerHeight / 3, "S");
-  doc.setFontSize(8);
-  doc.setFont("helvetica", "normal");
-  doc.text("NIT: 901.377.064-8", empresaX + empresaWidth / 2, currentY + headerHeight / 3 + 4.5, { align: "center" });
-
-  doc.rect(empresaX, currentY + 2 * headerHeight / 3, empresaWidth, headerHeight / 3, "S");
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(7);
-  doc.text(formatoArea.nombre, empresaX + empresaWidth / 2, currentY + 2 * headerHeight / 3 + 5, { align: "center" });
-
-  // Columna derecha: Código + Versión + Fecha
-  const codigoX = margin + logoWidth + empresaWidth;
-  doc.rect(codigoX, currentY, codigoWidth, headerHeight / 3, "S");
-  doc.setFontSize(8);
-  doc.text(`CÓDIGO: ${formatoArea.codigo}`, codigoX + codigoWidth / 2, currentY + 5, { align: "center" });
-
-  doc.rect(codigoX, currentY + headerHeight / 3, codigoWidth, headerHeight / 3, "S");
-  doc.setFont("helvetica", "normal");
-  doc.text("VERSIÓN: 001", codigoX + codigoWidth / 2, currentY + headerHeight / 3 + 4.5, { align: "center" });
-
-  doc.rect(codigoX, currentY + 2 * headerHeight / 3, codigoWidth, headerHeight / 3, "S");
-  doc.setFontSize(7);
-  doc.text("FECHA: 02-02-2026", codigoX + codigoWidth / 2, currentY + 2 * headerHeight / 3 + 5, { align: "center" });
-
-  currentY += headerHeight + 5;
-
-  // ═══════════════════════════════════════════════════════
-  // DATOS DE LA INSPECCIÓN - Buscar con los tipos correctos
-  // ═══════════════════════════════════════════════════════
-  
-  // Tipos correctos según Airtable
-  const responsableArea = insp.responsables.find(r => 
+  // ── Datos de la inspección ────────────────────────────
+  const responsableArea = insp.responsables.find(r =>
     r.tipo === "Responsable Área" || r.tipo === "Responsable del Área"
   );
-  const responsableInsp = insp.responsables.find(r => 
+  const responsableInsp = insp.responsables.find(r =>
     r.tipo === "Responsable" || r.tipo === "Responsable SST" || r.tipo === "Responsable de Inspección"
   );
 
-  const rowHeight = 8;
-  const col1Width = contentWidth * 0.25;
-  const col2Width = contentWidth * 0.25;
-  const col3Width = contentWidth * 0.25;
-  const col4Width = contentWidth * 0.25;
+  y = tablaDatos(
+    doc,
+    [
+      ["Consecutivo", insp.idInspeccion],
+      ["Fecha de inspección", formatearFecha(insp.fecha)],
+      ["Área", insp.area],
+      ["Estado", insp.estado],
+      ["Responsable del área", responsableArea?.nombre],
+      ["Cargo", responsableArea?.cargo],
+      ["Resp. inspección", responsableInsp?.nombre || insp.inspector],
+      ["Cargo inspector", responsableInsp?.cargo],
+    ],
+    y,
+    { anchoEtiqueta: 34 }
+  );
+  y += 6;
 
-  // Fila 1: Fecha + Responsable del Área
-  doc.setFillColor(...COLORS.HEADER_BLUE);
-  doc.rect(margin, currentY, col1Width, rowHeight, "FD");
-  doc.setFillColor(...COLORS.WHITE);
-  doc.rect(margin + col1Width, currentY, col2Width, rowHeight, "FD");
-  doc.setFillColor(...COLORS.HEADER_BLUE);
-  doc.rect(margin + col1Width + col2Width, currentY, col3Width, rowHeight, "FD");
-  doc.setFillColor(...COLORS.WHITE);
-  doc.rect(margin + col1Width + col2Width + col3Width, currentY, col4Width, rowHeight, "FD");
-
-  doc.setFontSize(9);
-  doc.setFont("helvetica", "bold");
-  doc.text("FECHA INSPECCIÓN:", margin + 2, currentY + 5.5);
-  doc.setFont("helvetica", "normal");
-  doc.text(formatFechaLarga(insp.fecha), margin + col1Width + col2Width / 2, currentY + 5.5, { align: "center" });
-  doc.setFont("helvetica", "bold");
-  doc.text("RESPONSABLE ÁREA:", margin + col1Width + col2Width + 2, currentY + 5.5);
-  doc.setFont("helvetica", "normal");
-  const nombreArea = responsableArea?.nombre || "";
-  doc.setFontSize(nombreArea.length > 25 ? 7 : 8);
-  doc.text(nombreArea, margin + col1Width + col2Width + col3Width + col4Width / 2, currentY + 5.5, { align: "center" });
-  currentY += rowHeight;
-
-  // Fila 2: Responsable Inspección + Cargo Área
-  doc.setFontSize(9);
-  doc.setFillColor(...COLORS.HEADER_BLUE);
-  doc.rect(margin, currentY, col1Width, rowHeight, "FD");
-  doc.setFillColor(...COLORS.WHITE);
-  doc.rect(margin + col1Width, currentY, col2Width, rowHeight, "FD");
-  doc.setFillColor(...COLORS.HEADER_BLUE);
-  doc.rect(margin + col1Width + col2Width, currentY, col3Width, rowHeight, "FD");
-  doc.setFillColor(...COLORS.WHITE);
-  doc.rect(margin + col1Width + col2Width + col3Width, currentY, col4Width, rowHeight, "FD");
-
-  doc.setFont("helvetica", "bold");
-  doc.text("RESP. INSPECCIÓN:", margin + 2, currentY + 5.5);
-  doc.setFont("helvetica", "normal");
-  const nombreInsp = responsableInsp?.nombre || insp.inspector;
-  doc.setFontSize(nombreInsp.length > 25 ? 7 : 8);
-  doc.text(nombreInsp, margin + col1Width + col2Width / 2, currentY + 5.5, { align: "center" });
-  doc.setFontSize(9);
-  doc.setFont("helvetica", "bold");
-  doc.text("CARGO:", margin + col1Width + col2Width + 2, currentY + 5.5);
-  doc.setFont("helvetica", "normal");
-  const cargoArea = responsableArea?.cargo || "";
-  doc.setFontSize(cargoArea.length > 20 ? 7 : 8);
-  doc.text(cargoArea, margin + col1Width + col2Width + col3Width + col4Width / 2, currentY + 5.5, { align: "center" });
-  currentY += rowHeight;
-
-  // Fila 3: Cargo Inspector
-  doc.setFontSize(9);
-  doc.setFillColor(...COLORS.HEADER_BLUE);
-  doc.rect(margin, currentY, col1Width, rowHeight, "FD");
-  doc.setFillColor(...COLORS.WHITE);
-  doc.rect(margin + col1Width, currentY, contentWidth - col1Width, rowHeight, "FD");
-
-  doc.setFont("helvetica", "bold");
-  doc.text("CARGO INSPECTOR:", margin + 2, currentY + 5.5);
-  doc.setFont("helvetica", "normal");
-  const cargoInsp = responsableInsp?.cargo || "";
-  doc.setFontSize(cargoInsp.length > 50 ? 7 : 8);
-  doc.text(cargoInsp, margin + col1Width + 3, currentY + 5.5);
-  currentY += rowHeight + 5;
-
-  // ═══════════════════════════════════════════════════════
-  // TABLA DE CRITERIOS
-  // ═══════════════════════════════════════════════════════
-
+  // ── Criterios por categoría ───────────────────────────
   const criteriosPorCategoria: Record<string, Criterio[]> = {};
   insp.criterios.forEach(c => {
     if (!criteriosPorCategoria[c.categoria]) {
@@ -365,243 +240,131 @@ function generarPDFInspeccion(insp: InspeccionCompleta, logoBase64: string | nul
     criteriosPorCategoria[c.categoria].push(c);
   });
 
-  const categorias = sortCategorias(Object.keys(criteriosPorCategoria));
-
-  // Preparar datos para autoTable
-  const tableBody: (string | { content: string; styles?: object })[][] = [];
-
-  categorias.forEach(categoria => {
-    // Fila de categoría
+  const tableBody: CellInput[][] = [];
+  for (const categoria of sortCategorias(Object.keys(criteriosPorCategoria))) {
+    // Fila de categoría: encabezado del grupo, a todo lo ancho.
     tableBody.push([
-      { content: categoria, styles: { fillColor: COLORS.HEADER_BLUE, fontStyle: "bold", halign: "left" as const } },
-      { content: "", styles: { fillColor: COLORS.HEADER_BLUE } },
-      { content: "", styles: { fillColor: COLORS.HEADER_BLUE } },
-      { content: "", styles: { fillColor: COLORS.HEADER_BLUE } },
-      { content: "", styles: { fillColor: COLORS.HEADER_BLUE } },
+      {
+        content: textoPdf(categoria).toUpperCase(),
+        colSpan: 5,
+        styles: { ...ESTILO_CELDA_ENCABEZADO, halign: "left" },
+      },
     ]);
-
-    // Criterios de esta categoría
-    const criterios = criteriosPorCategoria[categoria];
-    criterios.forEach(crit => {
+    for (const crit of criteriosPorCategoria[categoria]) {
+      const malo = crit.condicion === "Malo";
       tableBody.push([
-        crit.criterio,
+        celdaPdf(crit.criterio),
         crit.condicion === "Bueno" ? "X" : "",
-        crit.condicion === "Malo" ? "X" : "",
+        { content: malo ? "X" : "", styles: estiloResultado(malo) },
         crit.condicion === "NA" ? "X" : "",
-        crit.observacion || "",
+        celdaPdf(crit.observacion),
       ]);
-    });
-  });
-
-  autoTable(doc, {
-    startY: currentY,
-    head: [[
-      { content: "ELEMENTOS A INSPECCIONAR", styles: { fillColor: COLORS.HEADER_BLUE, halign: "center" as const } },
-      { content: "B", styles: { fillColor: COLORS.HEADER_BLUE, halign: "center" as const } },
-      { content: "M", styles: { fillColor: COLORS.HEADER_BLUE, halign: "center" as const } },
-      { content: "N/A", styles: { fillColor: COLORS.HEADER_BLUE, halign: "center" as const } },
-      { content: "OBSERVACIÓN", styles: { fillColor: COLORS.HEADER_BLUE, halign: "center" as const } },
-    ]],
-    body: tableBody,
-    columnStyles: {
-      0: { cellWidth: 80 },
-      1: { cellWidth: 10, halign: "center" as const },
-      2: { cellWidth: 10, halign: "center" as const },
-      3: { cellWidth: 10, halign: "center" as const },
-      4: { cellWidth: "auto" },
-    },
-    headStyles: {
-      fillColor: COLORS.HEADER_BLUE,
-      textColor: COLORS.BLACK,
-      fontStyle: "bold",
-      fontSize: 10,
-    },
-    bodyStyles: {
-      fontSize: 10,
-      textColor: COLORS.BLACK,
-    },
-    tableLineColor: COLORS.BLACK,
-    tableLineWidth: 0.1,
-    margin: { left: margin, right: margin },
-    theme: "grid",
-  });
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  currentY = (doc as any).lastAutoTable.finalY + 5;
-
-  // ═══════════════════════════════════════════════════════
-  // ACCIONES CORRECTIVAS
-  // ═══════════════════════════════════════════════════════
-
-  const accionesBody: string[][] = [];
-  const minAcciones = Math.max(insp.acciones.length, 3);
-
-  for (let i = 0; i < minAcciones; i++) {
-    const accion = insp.acciones[i];
-    accionesBody.push([
-      accion?.descripcion || "",
-      accion?.responsable || "",
-      accion ? formatFechaLarga(accion.fechaPropuesta) : "",
-    ]);
+    }
   }
 
+  if (tableBody.length === 0) {
+    y = parrafo(doc, "No se registraron criterios en esta inspección.", y, { estilo: "italic" });
+  } else {
+    autoTable(doc, {
+      ...opcionesTabla(doc),
+      startY: y,
+      head: [["Elementos a inspeccionar", "B", "M", "N/A", "Observación"]],
+      body: tableBody,
+      columnStyles: {
+        0: { cellWidth: 80 },
+        1: { cellWidth: 10, halign: "center" },
+        2: { cellWidth: 10, halign: "center" },
+        3: { cellWidth: 10, halign: "center" },
+        4: { cellWidth: "auto" },
+      },
+    });
+    y = finTabla(doc) + 6;
+  }
+
+  // ── Acciones correctivas ──────────────────────────────
+  // Se dejan al menos tres filas: el formato impreso se diligencia a mano
+  // cuando la inspección no registró acciones.
+  const accionesBody: string[][] = [];
+  const minAcciones = Math.max(insp.acciones.length, 3);
+  for (let i = 0; i < minAcciones; i++) {
+    const accion = insp.acciones[i];
+    accionesBody.push(
+      accion
+        ? [
+            celdaPdf(accion.descripcion),
+            celdaPdf(accion.responsable),
+            formatearFecha(accion.fechaPropuesta, SIN_DATO_PDF),
+          ]
+        : ["", "", ""]
+    );
+  }
+
+  y = asegurarEspacio(doc, y, 30);
   autoTable(doc, {
-    startY: currentY,
-    head: [[
-      { content: "ACCIONES PREVENTIVAS, CORRECTIVAS O DE MEJORA", styles: { fillColor: COLORS.HEADER_BLUE, halign: "center" as const } },
-      { content: "RESPONSABLE", styles: { fillColor: COLORS.HEADER_BLUE, halign: "center" as const } },
-      { content: "FECHA PROPUESTA", styles: { fillColor: COLORS.HEADER_BLUE, halign: "center" as const } },
-    ]],
+    ...opcionesTabla(doc),
+    startY: y,
+    head: [["Acciones preventivas, correctivas o de mejora", "Responsable", "Fecha propuesta"]],
     body: accionesBody,
     columnStyles: {
       0: { cellWidth: "auto" },
-      1: { cellWidth: 40, halign: "center" as const },
-      2: { cellWidth: 35, halign: "center" as const },
+      1: { cellWidth: 40, halign: "center" },
+      2: { cellWidth: 32, halign: "center" },
     },
-    headStyles: {
-      fillColor: COLORS.HEADER_BLUE,
-      textColor: COLORS.BLACK,
-      fontStyle: "bold",
-      fontSize: 10,
-    },
-    bodyStyles: {
-      fontSize: 10,
-      textColor: COLORS.BLACK,
-      minCellHeight: 10,
-    },
-    tableLineColor: COLORS.BLACK,
-    tableLineWidth: 0.1,
-    margin: { left: margin, right: margin },
-    theme: "grid",
+    bodyStyles: { minCellHeight: 9 },
   });
+  y = finTabla(doc) + 6;
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  currentY = (doc as any).lastAutoTable.finalY + 5;
+  // ── Observaciones generales ───────────────────────────
+  if (insp.observaciones) {
+    y = tituloSeccion(doc, "Observaciones generales", y);
+    y = parrafo(doc, insp.observaciones, y);
+    y += 4;
+  }
 
-  // ═══════════════════════════════════════════════════════
-  // SECCIÓN DE FIRMAS - 3 PARTICIPANTES
-  // Usar los tipos correctos según Airtable
-  // ═══════════════════════════════════════════════════════
-
-  // Buscar con los tipos correctos de Airtable
-  const firmaCOPASST = insp.responsables.find(r => 
+  // ── Responsables y firmas ─────────────────────────────
+  const firmaCOPASST = insp.responsables.find(r =>
     r.tipo === "COPASST" || r.tipo === "Integrante COPASST" || r.tipo === "Responsable del COPASST"
   );
-  
-  const firmaResponsable = insp.responsables.find(r => 
+  const firmaResponsable = insp.responsables.find(r =>
     r.tipo === "Responsable" || r.tipo === "Responsable SST" || r.tipo === "Responsable de Inspección"
   );
-  
-  const firmaAreaResp = insp.responsables.find(r => 
+  const firmaAreaResp = insp.responsables.find(r =>
     r.tipo === "Responsable Área" || r.tipo === "Responsable del Área"
   );
 
-  // Verificar espacio disponible para firmas (necesitamos ~60mm)
-  if (currentY + 60 > pageHeight - margin) {
-    doc.addPage();
-    currentY = margin;
-  }
+  y = asegurarEspacio(doc, y, 52);
+  y = tituloSeccion(doc, "Responsables y firmas", y);
+  y += 2;
+  bloqueFirmas(
+    doc,
+    [
+      {
+        rol: "Responsable del COPASST",
+        nombre: firmaCOPASST?.nombre,
+        cargo: firmaCOPASST?.cargo || "Integrante COPASST",
+        fecha: formatearFecha(firmaCOPASST?.fechaFirma, "") || null,
+        imagen: extractSignatureDataUrl(firmaCOPASST?.firmaHash),
+      },
+      {
+        rol: "Responsable de inspección",
+        nombre: firmaResponsable?.nombre || insp.inspector,
+        cargo: firmaResponsable?.cargo || "Responsable SST",
+        fecha: formatearFecha(firmaResponsable?.fechaFirma, "") || null,
+        imagen: extractSignatureDataUrl(firmaResponsable?.firmaHash),
+      },
+      {
+        rol: "Responsable del área",
+        nombre: firmaAreaResp?.nombre,
+        cargo: firmaAreaResp?.cargo || "Responsable del Área",
+        fecha: formatearFecha(firmaAreaResp?.fechaFirma, "") || null,
+        imagen: extractSignatureDataUrl(firmaAreaResp?.firmaHash),
+      },
+    ],
+    y,
+    { porFila: 3 }
+  );
 
-  // Ancho exacto para 3 columnas iguales sin espacio entre ellas
-  const firmaWidth = contentWidth / 3;
-  const firmaBoxHeight = 25;
-  const firmaInfoHeight = 18;
-
-  // Datos de los firmantes con sus firmas descifradas
-  const firmas = [
-    { 
-      titulo: "FIRMA DEL RESPONSABLE\nDEL COPASST", 
-      nombre: firmaCOPASST?.nombre || "", 
-      cargo: firmaCOPASST?.cargo || "Integrante COPASST",
-      cedula: firmaCOPASST?.cedula || "",
-      firmaDataUrl: extractSignatureDataUrl(firmaCOPASST?.firmaHash)
-    },
-    { 
-      titulo: "FIRMA DEL RESPONSABLE\nDE INSPECCIÓN", 
-      nombre: firmaResponsable?.nombre || insp.inspector, 
-      cargo: firmaResponsable?.cargo || "Responsable SST",
-      cedula: firmaResponsable?.cedula || "",
-      firmaDataUrl: extractSignatureDataUrl(firmaResponsable?.firmaHash)
-    },
-    { 
-      titulo: "FIRMA RESPONSABLE\nDEL ÁREA", 
-      nombre: firmaAreaResp?.nombre || "", 
-      cargo: firmaAreaResp?.cargo || "Responsable del Área",
-      cedula: firmaAreaResp?.cedula || "",
-      firmaDataUrl: extractSignatureDataUrl(firmaAreaResp?.firmaHash)
-    },
-  ];
-
-  // Título de sección
-  doc.setFillColor(...COLORS.HEADER_BLUE);
-  doc.rect(margin, currentY, contentWidth, 7, "FD");
-  doc.setFontSize(9);
-  doc.setFont("helvetica", "bold");
-  doc.text("RESPONSABLES Y FIRMAS", margin + contentWidth / 2, currentY + 5, { align: "center" });
-  currentY += 7;
-
-  // Dibujar los 3 cuadros de firma (sin espacio entre ellos)
-  firmas.forEach((firma, idx) => {
-    const x = margin + idx * firmaWidth;
-
-    // Cuadro para la firma
-    doc.setDrawColor(...COLORS.BLACK);
-    doc.setFillColor(...COLORS.WHITE);
-    doc.rect(x, currentY, firmaWidth, firmaBoxHeight, "FD");
-
-    // Añadir imagen de firma si existe
-    if (firma.firmaDataUrl) {
-      try {
-        // La firma es un data URL PNG, añadirla centrada en el cuadro
-        const imgWidth = firmaWidth - 10;
-        const imgHeight = firmaBoxHeight - 6;
-        const imgX = x + 5;
-        const imgY = currentY + 3;
-        doc.addImage(firma.firmaDataUrl, "PNG", imgX, imgY, imgWidth, imgHeight);
-      } catch (e) {
-        console.error("Error adding signature image:", e);
-      }
-    }
-
-    // Título de la firma (debajo del cuadro)
-    doc.setFillColor(...COLORS.HEADER_BLUE);
-    doc.rect(x, currentY + firmaBoxHeight, firmaWidth, 8, "FD");
-    doc.setFontSize(7);
-    doc.setFont("helvetica", "bold");
-    doc.setTextColor(...COLORS.BLACK);
-    const tituloLines = firma.titulo.split("\n");
-    doc.text(tituloLines[0], x + firmaWidth / 2, currentY + firmaBoxHeight + 3.5, { align: "center" });
-    if (tituloLines[1]) {
-      doc.text(tituloLines[1], x + firmaWidth / 2, currentY + firmaBoxHeight + 6.5, { align: "center" });
-    }
-
-    // Información del firmante
-    doc.setFillColor(...COLORS.WHITE);
-    doc.rect(x, currentY + firmaBoxHeight + 8, firmaWidth, firmaInfoHeight, "FD");
-
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(7);
-    const infoY = currentY + firmaBoxHeight + 11;
-    
-    // Nombre
-    doc.text("NOMBRE:", x + 2, infoY);
-    doc.setFont("helvetica", "normal");
-    const nombreText = firma.nombre || "(Sin firmar)";
-    const nombreFontSize = nombreText.length > 25 ? 6 : 7;
-    doc.setFontSize(nombreFontSize);
-    doc.text(nombreText, x + 2, infoY + 3.5);
-
-    // Cargo
-    doc.setFontSize(7);
-    doc.setFont("helvetica", "bold");
-    doc.text("CARGO:", x + 2, infoY + 8);
-    doc.setFont("helvetica", "normal");
-    const cargoText = firma.cargo;
-    const cargoFontSize = cargoText.length > 30 ? 5 : cargoText.length > 20 ? 6 : 7;
-    doc.setFontSize(cargoFontSize);
-    doc.text(cargoText, x + 2, infoY + 11.5);
-  });
-
+  aplicarMembreteYPie(doc, formatoDeArea(insp.area));
   return Buffer.from(doc.output("arraybuffer"));
 }
 
@@ -717,17 +480,7 @@ export async function POST(request: NextRequest) {
       });
     });
 
-    // ── 5. Cargar logo ──────────────────────────────────
-    let logoBase64: string | null = null;
-    try {
-      const logoPath = path.join(process.cwd(), "public", "logo.png");
-      if (fs.existsSync(logoPath)) {
-        const logoBuffer = fs.readFileSync(logoPath);
-        logoBase64 = `data:image/png;base64,${logoBuffer.toString("base64")}`;
-      }
-    } catch { /* ignore */ }
-
-    // ── 6. Generar PDF ──────────────────────────────────
+    // ── 5. Generar PDF ──────────────────────────────────
     // Si es una sola inspección, generar PDF único
     if (idInspeccion && cabeceraRecords.length === 1) {
       const r = cabeceraRecords[0];
@@ -747,8 +500,8 @@ export async function POST(request: NextRequest) {
         responsables: responsablesMap[r.id] || [],
       };
 
-      const pdfBuffer = generarPDFInspeccion(insp, logoBase64);
-      const filename = `Inspeccion_${idInspeccion}.pdf`;
+      const pdfBuffer = generarPDFInspeccion(insp);
+      const filename = nombreArchivo(formatoDeArea(insp.area), "pdf", insp.idInspeccion);
 
       return new NextResponse(new Uint8Array(pdfBuffer), {
         status: 200,
@@ -778,8 +531,8 @@ export async function POST(request: NextRequest) {
       responsables: responsablesMap[r.id] || [],
     };
 
-    const pdfBuffer = generarPDFInspeccion(insp, logoBase64);
-    const filename = `Inspecciones_Areas_${new Date().toISOString().split("T")[0]}.pdf`;
+    const pdfBuffer = generarPDFInspeccion(insp);
+    const filename = nombreArchivo(formatoDeArea(insp.area), "pdf", insp.idInspeccion);
 
     return new NextResponse(new Uint8Array(pdfBuffer), {
       status: 200,

@@ -1,7 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
-import fs from "fs";
-import path from "path";
 import sharp from "sharp";
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
@@ -21,6 +19,21 @@ import {
   getAirtableHeaders,
 } from "@/infrastructure/config/airtable";
 import { requireAuth } from "@/lib/authMiddleware";
+import { RGB, formatearFecha, type RGB as ColorRGB } from "@/lib/documentos/estandar";
+import { FORMATOS, nombreArchivo } from "@/lib/documentos/listadoMaestro";
+import {
+  MARGEN_X,
+  Y_CONTENIDO,
+  aplicarMembreteYPie,
+  anchoContenido,
+  bandaEncabezado,
+  celdaPdf,
+  finTabla,
+  limiteInferior,
+  opcionesTabla,
+  tablaDatos,
+  textoPdf,
+} from "@/lib/documentos/pdf";
 
 // ══════════════════════════════════════════════════════════
 // Tipos
@@ -134,36 +147,6 @@ function parseReferenciaComercial(raw: unknown): string {
   return str.trim() || "—";
 }
 
-function formatFechaCorta(iso: string): string {
-  if (!iso) return "—";
-  try {
-    const dateStr = iso.includes("T") ? iso : iso + "T12:00:00";
-    return new Date(dateStr).toLocaleDateString("es-CO", {
-      timeZone: "America/Bogota",
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-    });
-  } catch {
-    return iso;
-  }
-}
-
-function formatFechaLarga(iso: string): string {
-  if (!iso) return "";
-  try {
-    const dateStr = iso.includes("T") ? iso : iso + "T12:00:00";
-    return new Date(dateStr).toLocaleDateString("es-CO", {
-      timeZone: "America/Bogota",
-      day: "numeric",
-      month: "long",
-      year: "numeric",
-    });
-  } catch {
-    return iso;
-  }
-}
-
 function getMesNombre(mes: string): string {
   if (!mes || !/^\d{4}-\d{2}$/.test(mes)) return "";
   const [year, month] = mes.split("-").map(Number);
@@ -267,29 +250,6 @@ async function normalizarFirma(dataUrl: string): Promise<string | null> {
     return dataUrl;
   }
 }
-
-// ══════════════════════════════════════════════════════════
-// Paleta corporativa sobria — la misma del Excel (exportar/route.ts)
-// ══════════════════════════════════════════════════════════
-type RGB = [number, number, number];
-
-const BRAND = {
-  AZUL_BARRANCA: [31, 61, 92] as RGB, // #1F3D5C — membrete y encabezado
-  AZUL_CIELO: [74, 122, 150] as RGB, // #4A7A96 — banda de evidencias
-  SUTILEZA: [220, 230, 238] as RGB, // #DCE6EE — franja del acta
-  COTILEDON: [245, 248, 250] as RGB, // #F5F8FA — bandas suaves
-  IMPERIAL: [46, 58, 70] as RGB, // #2E3A46 — texto de cuerpo
-  VERDE_ALEGRIA: [124, 154, 114] as RGB, // #7C9A72 — línea de cierre
-  BLANCO: [255, 255, 255] as RGB,
-  BORDE: [203, 213, 225] as RGB,
-  BORDE_FUERTE: [148, 163, 184] as RGB,
-  GRIS_TEXTO: [100, 116, 139] as RGB,
-};
-
-// Datos de la empresa (mismas variables que src/lib/pdf/corporativo.ts)
-const EMPRESA_RAZON_SOCIAL =
-  process.env.EMPRESA_RAZON_SOCIAL || "SIRIUS REGENERATIVE SOLUTIONS S.A.S. ZOMAC";
-const EMPRESA_NIT = process.env.EMPRESA_NIT || "901.377.064-8";
 
 const TEXTO_CERTIFICACION =
   "Certifico que recibo a satisfacción los elementos de dotación Personal nombrados anteriormente en buen estado, y haber sido informado de los trabajos y zonas en los que deberá utilizar dicha dotación, así como haber recibido instrucciones para su correcto uso y aceptando los siguientes compromisos.";
@@ -592,7 +552,7 @@ export async function GET(req: NextRequest) {
     );
 
     const tipoLabel = esDotacion ? "Dotación" : "EPP";
-    const codigoFormato = esDotacion ? "FT-SST-023" : "FT-SST-029";
+    const FORMATO = esDotacion ? FORMATOS.ENTREGA_DOTACION : FORMATOS.ENTREGA_EPP;
 
     if (actas.length === 0) {
       if (entregaFilter) {
@@ -641,107 +601,69 @@ export async function GET(req: NextRequest) {
       if (normalizada) firmaCache.set(firma, normalizada);
     }
 
-    // Logo Sirius
-    let logoBase64 = "";
-    try {
-      const logoBuf = fs.readFileSync(path.join(process.cwd(), "public", "logo.png"));
-      logoBase64 = `data:image/png;base64,${logoBuf.toString("base64")}`;
-    } catch (err) {
-      console.warn("No se pudo cargar el logo Sirius:", err);
-    }
-
     // ── 7. Generar PDF ──────────────────────────────────
+    // Una hoja por acta. El membrete y el pie del PRC-SST-001 se dibujan al
+    // final (llevan «PÁGINA n de N»); el contenido de cada hoja va de
+    // Y_CONTENIDO a limiteInferior(doc).
     const doc = new jsPDF({
       orientation: "portrait",
       unit: "mm",
       format: "a4",
       compress: true,
     });
-    const PAGE_W = doc.internal.pageSize.getWidth();
-    const PAGE_H = doc.internal.pageSize.getHeight();
-    const MARGIN = 10;
-    const CONTENT_W = PAGE_W - MARGIN * 2;
-    // Se reserva el pie de página (número de hoja + código del formato)
-    const LIMITE_Y = PAGE_H - MARGIN - 8;
+    const M = MARGEN_X;
+    const CONTENT_W = anchoContenido(doc, M);
+    const LIMITE_Y = limiteInferior(doc);
 
     // Anchos proporcionales a las 5 columnas del Excel (30/11/20/15/38)
     const COL_W = [0.263, 0.096, 0.175, 0.133, 0.333].map((p) =>
       Number((CONTENT_W * p).toFixed(2))
     );
 
-    const setFill = (c: RGB) => doc.setFillColor(c[0], c[1], c[2]);
-    const setText = (c: RGB) => doc.setTextColor(c[0], c[1], c[2]);
-    const setDraw = (c: RGB) => doc.setDrawColor(c[0], c[1], c[2]);
+    const setFill = (c: ColorRGB) => doc.setFillColor(c[0], c[1], c[2]);
+    const setText = (c: ColorRGB) => doc.setTextColor(c[0], c[1], c[2]);
+    const setDraw = (c: ColorRGB) => doc.setDrawColor(c[0], c[1], c[2]);
 
-    /** Barra de una sola celda: fondo + borde + texto. Devuelve la nueva y. */
-    const barra = (
-      y: number,
-      alto: number,
-      texto: string,
-      opts: {
-        fondo?: RGB;
-        color?: RGB;
-        tamano?: number;
-        negrita?: boolean;
-        centrado?: boolean;
-        subrayado?: boolean;
-        x?: number;
-        ancho?: number;
-      } = {}
-    ): number => {
-      const x = opts.x ?? MARGIN;
-      const ancho = opts.ancho ?? CONTENT_W;
-      if (opts.fondo) {
-        setFill(opts.fondo);
-        doc.rect(x, y, ancho, alto, "F");
-      }
-      setDraw(BRAND.BORDE);
-      doc.setLineWidth(0.2);
-      doc.rect(x, y, ancho, alto, "S");
+    interface OpcionesParrafo {
+      fondo?: ColorRGB;
+      tamano?: number;
+      negrita?: boolean;
+      sangria?: number;
+      subrayado?: boolean;
+    }
 
-      if (texto) {
-        doc.setFont("helvetica", opts.negrita ? "bold" : "normal");
-        doc.setFontSize(opts.tamano ?? 9);
-        setText(opts.color ?? BRAND.IMPERIAL);
-        const ty = y + alto / 2 + (opts.tamano ?? 9) * 0.13;
-        if (opts.centrado) {
-          doc.text(texto, x + ancho / 2, ty, { align: "center" });
-        } else {
-          doc.text(texto, x + 2.5, ty);
-        }
-        if (opts.subrayado) {
-          const w = doc.getTextWidth(texto);
-          setDraw(opts.color ?? BRAND.IMPERIAL);
-          doc.setLineWidth(0.25);
-          doc.line(x + 2.5, ty + 1, x + 2.5 + w, ty + 1);
-        }
-      }
-      return y + alto;
+    const lineasDe = (texto: string, opts: OpcionesParrafo): string[] => {
+      doc.setFont("helvetica", opts.negrita ? "bold" : "normal");
+      doc.setFontSize(opts.tamano ?? 8);
+      return doc.splitTextToSize(textoPdf(texto), CONTENT_W - 6 - (opts.sangria ?? 0)) as string[];
     };
 
-    /** Párrafo con fondo opcional, ajustado al ancho del documento. */
-    const parrafo = (
-      y: number,
-      texto: string,
-      opts: { fondo?: RGB; tamano?: number; negrita?: boolean; sangria?: number } = {}
-    ): number => {
+    const altoParrafo = (texto: string, opts: OpcionesParrafo = {}): number =>
+      lineasDe(texto, opts).length * ((opts.tamano ?? 8) * 0.42) + 4;
+
+    /** Párrafo enmarcado, ajustado al ancho del documento. Devuelve la nueva y. */
+    const parrafo = (y: number, texto: string, opts: OpcionesParrafo = {}): number => {
       const tamano = opts.tamano ?? 8;
-      const sangria = opts.sangria ?? 0;
-      doc.setFont("helvetica", opts.negrita ? "bold" : "normal");
-      doc.setFontSize(tamano);
-      const lineas = doc.splitTextToSize(texto, CONTENT_W - 6 - sangria) as string[];
+      const lineas = lineasDe(texto, opts);
       const alto = lineas.length * (tamano * 0.42) + 4;
 
       if (opts.fondo) {
         setFill(opts.fondo);
-        doc.rect(MARGIN, y, CONTENT_W, alto, "F");
+        doc.rect(M, y, CONTENT_W, alto, "F");
       }
-      setDraw(BRAND.BORDE);
+      setDraw(RGB.GRIS_CLARO);
       doc.setLineWidth(0.2);
-      doc.rect(MARGIN, y, CONTENT_W, alto, "S");
+      doc.rect(M, y, CONTENT_W, alto, "S");
 
-      setText(BRAND.IMPERIAL);
-      doc.text(lineas, MARGIN + 3 + sangria, y + tamano * 0.42 + 0.6);
+      const x = M + 3 + (opts.sangria ?? 0);
+      const yTexto = y + tamano * 0.42 + 0.6;
+      setText(RGB.NAVY);
+      doc.text(lineas, x, yTexto);
+      if (opts.subrayado && lineas[0]) {
+        setDraw(RGB.NAVY);
+        doc.setLineWidth(0.25);
+        doc.line(x, yTexto + 1, x + doc.getTextWidth(lineas[0]), yTexto + 1);
+      }
       return y + alto;
     };
 
@@ -752,148 +674,66 @@ export async function GET(req: NextRequest) {
       if (!primeraPagina) doc.addPage();
       primeraPagina = false;
 
-      let y = MARGIN;
+      let y = Y_CONTENIDO;
 
-      // ── Encabezado: logo + razón social ───────────────
-      const HEAD_H = 15;
-      const LOGO_W = COL_W[0];
-      setFill(BRAND.AZUL_BARRANCA);
-      doc.rect(MARGIN, y, CONTENT_W, HEAD_H, "F");
-      if (logoBase64) {
-        try {
-          const logoH = HEAD_H - 3;
-          const logoW = logoH * 2;
-          doc.addImage(
-            logoBase64,
-            "PNG",
-            MARGIN + (LOGO_W - logoW) / 2,
-            y + 1.5,
-            logoW,
-            logoH
-          );
-        } catch (err) {
-          console.warn("Error al dibujar el logo:", err);
+      /** Reserva espacio; si no cabe, abre página nueva. */
+      const espacio = (alto: number) => {
+        if (y + alto > LIMITE_Y) {
+          doc.addPage();
+          y = Y_CONTENIDO;
         }
-      }
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(11);
-      setText(BRAND.BLANCO);
-      doc.text(
-        EMPRESA_RAZON_SOCIAL.toUpperCase(),
-        MARGIN + LOGO_W + (CONTENT_W - LOGO_W) / 2,
-        y + HEAD_H / 2 + 1.4,
-        { align: "center", maxWidth: CONTENT_W - LOGO_W - 4 }
-      );
-      y += HEAD_H;
+      };
 
-      // ── NIT + código del formato ──────────────────────
-      const anchoNit = COL_W[0] + COL_W[1] + COL_W[2];
-      barra(y, 7, `NIT: ${EMPRESA_NIT}`, {
-        fondo: BRAND.BLANCO,
-        color: BRAND.AZUL_BARRANCA,
-        tamano: 8.5,
-        centrado: true,
-        ancho: anchoNit,
-      });
-      y = barra(y, 7, `CÓDIGO: ${codigoFormato}`, {
-        fondo: BRAND.BLANCO,
-        color: BRAND.AZUL_BARRANCA,
-        tamano: 8.5,
-        negrita: true,
-        centrado: true,
-        x: MARGIN + anchoNit,
-        ancho: CONTENT_W - anchoNit,
-      });
-
-      // ── Título del formato ────────────────────────────
-      y = barra(
-        y,
-        10,
-        esDotacion
-          ? "FORMATO DE ENTREGA DE DOTACIÓN"
-          : "FORMATO DE ENTREGA DE ELEMENTOS DE PROTECCIÓN PERSONAL",
-        {
-          fondo: BRAND.AZUL_BARRANCA,
-          color: BRAND.BLANCO,
-          tamano: esDotacion ? 12 : 10,
-          negrita: true,
-          centrado: true,
-        }
-      );
-
-      // ── Trabajador + documento ────────────────────────
-      const anchoNombre = COL_W[0] + COL_W[1] + COL_W[2];
-      barra(y, 9, `TRABAJADOR:  ${acta.nombre}`, {
-        fondo: BRAND.COTILEDON,
-        color: BRAND.AZUL_BARRANCA,
-        tamano: 10,
-        negrita: true,
-        ancho: anchoNombre,
-      });
-      y = barra(y, 9, `C.C:  ${acta.documento || "—"}`, {
-        fondo: BRAND.COTILEDON,
-        color: BRAND.AZUL_BARRANCA,
-        tamano: 10,
-        negrita: true,
-        x: MARGIN + anchoNombre,
-        ancho: CONTENT_W - anchoNombre,
-      });
-
-      // ── Identificación de la entrega ──────────────────
+      // ── Trabajador e identificación de la entrega ─────
       // Es lo que ata las evidencias de esta hoja a un evento concreto.
-      const trazabilidad = [
-        `Entrega: ${acta.idEntrega}`,
-        formatFechaLarga(acta.fechaEntrega),
-        acta.responsable ? `Entregó: ${acta.responsable}` : "",
-      ].filter(Boolean);
-      y = barra(y, 6, trazabilidad.join("   ·   "), {
-        fondo: BRAND.BLANCO,
-        color: BRAND.GRIS_TEXTO,
-        tamano: 8,
-        centrado: true,
-      });
+      const motivos = [...new Set(acta.rows.map((r) => r.motivo).filter(Boolean))];
+      y = tablaDatos(
+        doc,
+        [
+          ["Trabajador", acta.nombre],
+          ["C.C.", acta.documento],
+          ["Entrega", acta.idEntrega],
+          ["Fecha de entrega", formatearFecha(acta.fechaEntrega, "")],
+          ["Entregó", acta.responsable],
+          ["Motivo de entrega", motivos.join(", ")],
+        ],
+        y,
+        { margenX: M, anchoEtiqueta: 36, tamano: 8.5 }
+      );
+      y += 4;
 
       // ── Textos normativos previos (solo dotación) ─────
       if (esDotacion) {
-        y = barra(y, 9, "ACTA DE ENTREGA DE DOTACIÓN", {
-          fondo: BRAND.SUTILEZA,
-          color: BRAND.AZUL_BARRANCA,
-          tamano: 11,
-          negrita: true,
-          centrado: true,
-        });
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(10.5);
+        setText(RGB.NEGRO);
+        doc.text("ACTA DE ENTREGA DE DOTACIÓN", M + CONTENT_W / 2, y + 5, { align: "center" });
+        y += 8;
 
-        const fechaCorte = formatFechaLarga(acta.fechaEntrega);
-        y = barra(
+        const fechaCorte = formatearFecha(acta.fechaEntrega, "");
+        y = parrafo(
           y,
-          7,
           fechaCorte
             ? `Ref. Entrega de Dotación con Corte ${fechaCorte}.`
             : "Ref. Entrega de Dotación.",
           { tamano: 9, negrita: true, subrayado: true }
         );
-
-        y = barra(
+        y = parrafo(
           y,
-          7,
           "Por medio de la presente se hace entrega de los siguientes Elementos de Dotación Personal.",
           { tamano: 9 }
         );
+        y += 3;
       }
 
       // ── Tabla de elementos entregados ─────────────────
+      // La firma descifrada se dibuja dentro de su celda.
       const hayFirmas = acta.rows.some((r) => r.signatureDataUrl);
-      const filas = acta.rows.map((row) => [
-        row.eppNombre,
-        String(row.cantidad),
-        row.referencia,
-        formatFechaCorta(row.fechaEntrega),
-        row.signatureDataUrl ? "" : row.estado === "Pendiente" ? "Pendiente" : "",
-      ]);
+      const base = opcionesTabla(doc, { margenX: M, tamano: 9 });
 
       autoTable(doc, {
+        ...base,
         startY: y,
-        margin: { left: MARGIN, right: MARGIN, bottom: MARGIN },
         head: [
           [
             esDotacion ? "DOTACIÓN ENTREGADA" : "EPP ENTREGADO",
@@ -903,38 +743,31 @@ export async function GET(req: NextRequest) {
             "FIRMA DEL TRABAJADOR",
           ],
         ],
-        body: filas,
-        theme: "grid",
-        styles: {
-          font: "helvetica",
-          fontSize: 9,
-          cellPadding: 1.8,
-          lineColor: BRAND.BORDE,
-          lineWidth: 0.2,
-          textColor: BRAND.IMPERIAL,
-          valign: "middle",
-          minCellHeight: hayFirmas ? 16 : 7,
-        },
+        body: acta.rows.map((row) => [
+          celdaPdf(row.eppNombre),
+          String(row.cantidad),
+          celdaPdf(row.referencia),
+          formatearFecha(row.fechaEntrega, "-"),
+          row.signatureDataUrl ? "" : row.estado === "Pendiente" ? "Pendiente" : "-",
+        ]),
+        styles: { ...base.styles, cellPadding: 1.8, minCellHeight: hayFirmas ? 16 : 7 },
+        // Relleno lateral corto: «CANTIDAD» debe caber en una línea en A4
         headStyles: {
-          fillColor: BRAND.AZUL_BARRANCA,
-          textColor: BRAND.BLANCO,
-          fontStyle: "bold",
-          fontSize: 8, // cabe "CANTIDAD" en una línea con el ancho A4
-          halign: "center",
-          valign: "middle",
+          ...base.headStyles,
+          fontSize: 8,
           minCellHeight: 8,
+          cellPadding: { top: 1.8, bottom: 1.8, left: 1, right: 1 },
         },
-        alternateRowStyles: { fillColor: BRAND.COTILEDON },
         columnStyles: {
           0: { cellWidth: COL_W[0] },
-          1: { cellWidth: COL_W[1], halign: "center", fontStyle: "bold", textColor: BRAND.AZUL_BARRANCA },
+          1: { cellWidth: COL_W[1], halign: "center", fontStyle: "bold" },
           2: { cellWidth: COL_W[2], halign: "center", fontSize: 8 },
           3: { cellWidth: COL_W[3], halign: "center", fontSize: 8 },
           4: {
             cellWidth: COL_W[4],
             halign: "center",
             fontSize: 8,
-            textColor: BRAND.GRIS_TEXTO,
+            textColor: RGB.GRIS_AUXILIAR,
             fontStyle: "italic",
           },
         },
@@ -961,26 +794,28 @@ export async function GET(req: NextRequest) {
         },
       });
 
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      y = (doc as any).lastAutoTable.finalY;
-
-      /** Reserva espacio; si no cabe, abre página nueva. */
-      const espacio = (alto: number) => {
-        if (y + alto > LIMITE_Y) {
-          doc.addPage();
-          y = MARGIN;
-        }
-      };
+      y = finTabla(doc);
 
       // ── Textos normativos posteriores (solo dotación) ─
       if (esDotacion) {
+        y += 3;
         espacio(46);
-        y = parrafo(y, TEXTO_CERTIFICACION, { fondo: BRAND.COTILEDON });
+        y = parrafo(y, TEXTO_CERTIFICACION, { fondo: RGB.AZUL_FILA_PAR });
         y = parrafo(y, COMPROMISO_A, { sangria: 4 });
         y = parrafo(y, COMPROMISO_B, { sangria: 4 });
+        y += 2;
         espacio(16);
-        y = parrafo(y, NOTA_LEGAL, { fondo: BRAND.SUTILEZA, tamano: 7.5, negrita: true });
+        y = parrafo(y, NOTA_LEGAL, { fondo: RGB.AZUL_FILA_PAR, tamano: 7.5, negrita: true });
       }
+
+      // Las observaciones cierran el acta: su alto se reserva antes de
+      // repartir el espacio libre entre las evidencias.
+      const textoObservaciones = acta.observaciones
+        ? `Observaciones: ${acta.observaciones}`
+        : "";
+      const altoObservaciones = textoObservaciones
+        ? altoParrafo(textoObservaciones, { tamano: 8.5 }) + 2
+        : 0;
 
       // ── Evidencias fotográficas ───────────────────────
       // Van todas las de esta entrega, en filas de hasta tres. Si no caben en
@@ -990,47 +825,48 @@ export async function GET(req: NextRequest) {
       const fotos = acta.fotoUrls.filter((u) => photoCache.has(u));
 
       if (fotos.length > 0) {
+        y += 3;
         const POR_FILA = 3;
         const GAP = 3;
-        const RESERVA_PIE = 12; // el motivo de entrega y la línea de cierre
+        const ALTO_BANDA = 7;
         const filasFotos: string[][] = [];
         for (let i = 0; i < fotos.length; i += POR_FILA) {
           filasFotos.push(fotos.slice(i, i + POR_FILA));
         }
 
         let bandaPendiente = true;
-        for (const filaFotos of filasFotos) {
+        for (let f = 0; f < filasFotos.length; f++) {
+          const filaFotos = filasFotos[f];
+          const esUltima = f === filasFotos.length - 1;
+          const reserva = esUltima ? altoObservaciones : 0;
           const altoDeseado = filaFotos.length === 1 ? 85 : 62;
-          let disponible = LIMITE_Y - y - (bandaPendiente ? 7 : 0) - RESERVA_PIE;
+          let disponible = LIMITE_Y - y - (bandaPendiente ? ALTO_BANDA : 0) - reserva;
 
           if (disponible < 30) {
             doc.addPage();
-            y = MARGIN;
+            y = Y_CONTENIDO;
             bandaPendiente = true;
-            disponible = LIMITE_Y - y - 7 - RESERVA_PIE;
+            disponible = LIMITE_Y - y - ALTO_BANDA - reserva;
           }
 
           const FOTO_H = Math.min(altoDeseado, disponible);
           if (FOTO_H < 18) break;
 
           if (bandaPendiente) {
-            y = barra(y, 7, `Evidencias Fotográficas (${fotos.length})`, {
-              fondo: BRAND.AZUL_CIELO,
-              color: BRAND.BLANCO,
-              tamano: 9,
-              negrita: true,
-              centrado: true,
+            y = bandaEncabezado(doc, `Evidencias fotográficas (${fotos.length})`, y, {
+              margenX: M,
+              alto: ALTO_BANDA,
             });
             bandaPendiente = false;
           }
 
-          setDraw(BRAND.BORDE);
+          setDraw(RGB.GRIS_CLARO);
           doc.setLineWidth(0.2);
-          doc.rect(MARGIN, y, CONTENT_W, FOTO_H, "S");
+          doc.rect(M, y, CONTENT_W, FOTO_H, "S");
 
           const celdaW = (CONTENT_W - GAP * (filaFotos.length + 1)) / filaFotos.length;
           const celdaH = FOTO_H - 4;
-          let fx = MARGIN + GAP;
+          let fx = M + GAP;
           for (const url of filaFotos) {
             const foto = photoCache.get(url)!;
             try {
@@ -1055,63 +891,32 @@ export async function GET(req: NextRequest) {
         }
       }
 
-      // ── Pie: motivo de entrega + línea de acento ──────
-      espacio(12);
-      const motivos = [...new Set(acta.rows.map((r) => r.motivo).filter(Boolean))];
-      y = barra(y, 8, `Motivo de entrega: ${motivos.join(", ") || "—"}`, {
-        fondo: BRAND.COTILEDON,
-        color: BRAND.AZUL_BARRANCA,
-        tamano: 9,
-      });
-
       // ── Observaciones (si existen) ─────────────────────
-      if (acta.observaciones) {
-        espacio(10);
-        y = parrafo(y, `Observaciones: ${acta.observaciones}`, {
-          fondo: BRAND.BLANCO,
-          tamano: 8.5,
-        });
+      if (textoObservaciones) {
+        espacio(altoObservaciones);
+        y = parrafo(y + 2, textoObservaciones, { tamano: 8.5 });
       }
-
-      setFill(BRAND.VERDE_ALEGRIA);
-      doc.rect(MARGIN, y, CONTENT_W, 2, "F");
     }
 
-    // ── 8. Pie de página en todas las hojas ─────────────
-    const totalPaginas = doc.getNumberOfPages();
-    for (let p = 1; p <= totalPaginas; p++) {
-      doc.setPage(p);
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(8);
-      setText(BRAND.GRIS_TEXTO);
-      doc.text(`Página ${p} de ${totalPaginas}`, PAGE_W / 2, PAGE_H - MARGIN + 1, {
-        align: "center",
-      });
-      doc.text(codigoFormato, PAGE_W - MARGIN, PAGE_H - MARGIN + 1, { align: "right" });
-    }
+    aplicarMembreteYPie(doc, FORMATO, { margenX: M });
 
-    // ── 9. Retornar PDF ─────────────────────────────────
+    // ── 8. Retornar PDF ─────────────────────────────────
     const pdfBuffer = Buffer.from(doc.output("arraybuffer"));
 
-    const limpiar = (texto: string) =>
-      texto.replace(/\s+/g, "_").replace(/[^\w\-.]/g, "").slice(0, 30);
-
-    const tipoSuffix = esDotacion ? "Dotacion" : "EPP";
-    let filename: string;
-
+    // PRC-SST-001 §7.5: CÓDIGO_NOMBRE-CORTO_Vxx + lo que identifica la descarga
+    let detalle: string;
     if (entregaFilter) {
-      // Acta de un evento puntual
-      const trabajador = actas[0]?.nombre || "";
-      filename = `Acta_${tipoSuffix}_${limpiar(entregaFilter)}${
-        trabajador ? `_${limpiar(trabajador)}` : ""
-      }.pdf`;
+      // Acta de un evento puntual: el ID legible aunque se pida por recordId
+      detalle = [actas[0]?.idEntrega || entregaFilter, actas[0]?.nombre || ""]
+        .filter(Boolean)
+        .join("_");
     } else {
-      const empleadoLabel = idEmpleadoFilter
-        ? `_${limpiar(personalMap.get(idEmpleadoFilter)?.nombre || idEmpleadoFilter)}`
+      const empleado = idEmpleadoFilter
+        ? personalMap.get(idEmpleadoFilter)?.nombre || idEmpleadoFilter
         : "";
-      const fileSuffix = mes || "Historico";
-      filename = `Entregas_${tipoSuffix}${empleadoLabel}_Sirius_${fileSuffix}.pdf`;
+      detalle = [empleado, mes || "Historico"].filter(Boolean).join("_");
     }
+    const filename = nombreArchivo(FORMATO, "pdf", detalle);
 
     return new NextResponse(pdfBuffer, {
       status: 200,

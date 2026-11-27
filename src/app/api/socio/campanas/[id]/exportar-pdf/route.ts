@@ -2,14 +2,15 @@ import { NextRequest, NextResponse } from "next/server";
 import { AirtableRespuestaRepository } from "@/modules/sociodemografico/infrastructure/airtable/AirtableRespuestaRepository";
 import { AirtableCampanaRepository } from "@/modules/sociodemografico/infrastructure/airtable/AirtableCampanaRepository";
 import { generarPdfPerfilSociodemografico } from "@/lib/sociodemografico/perfilPdf";
+import { FORMATOS, nombreArchivo } from "@/lib/documentos/listadoMaestro";
 
 const respuestasRepo = new AirtableRespuestaRepository();
 const campanasRepo = new AirtableCampanaRepository();
 
 /**
  * GET /api/socio/campanas/:id/exportar-pdf
- * Genera informe PDF profesional de perfil sociodemográfico (FT-SST-060)
- * Basado en el patrón de diseño de actas COPASST/COCOLAB
+ * Genera el perfil sociodemográfico (FT-SST-060) con el formato
+ * institucional del PRC-SST-001
  */
 export async function GET(
   request: NextRequest,
@@ -49,7 +50,12 @@ export async function GET(
     return new NextResponse(pdfArrayBuffer, {
       headers: {
         "Content-Type": "application/pdf",
-        "Content-Disposition": `attachment; filename="FT-SST-060_Perfil_Sociodemografico_${campana.nombre.replace(/\s+/g, "_")}.pdf"`,
+        // PRC-SST-001 §7.5: FT-SST-060_PERFIL-SOCIODEMOGRAFICO_V01_<campaña>.pdf
+        "Content-Disposition": `attachment; filename="${nombreArchivo(
+          FORMATOS.PERFIL_SOCIODEMOGRAFICO,
+          "pdf",
+          campana.nombre
+        )}"`,
       },
     });
   } catch (error: unknown) {

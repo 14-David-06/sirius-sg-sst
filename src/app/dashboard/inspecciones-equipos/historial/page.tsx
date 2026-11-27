@@ -1,5 +1,6 @@
 "use client";
 
+import { nombreDescarga } from "@/shared/utils";
 import { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
@@ -560,7 +561,7 @@ export default function HistorialInspeccionesEquiposPage() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `Inspeccion_Equipos_${insp.idInspeccion}.xlsx`;
+      a.download = nombreDescarga(res, `Inspeccion_Equipos_${insp.idInspeccion}.xlsx`);
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -592,7 +593,7 @@ export default function HistorialInspeccionesEquiposPage() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `Inspeccion_Equipos_${insp.idInspeccion}.pdf`;
+      a.download = nombreDescarga(res, `Inspeccion_Equipos_${insp.idInspeccion}.pdf`);
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -624,7 +625,7 @@ export default function HistorialInspeccionesEquiposPage() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `Inspeccion_${categoria.replace(/\s+/g, "_")}_${insp.idInspeccion}.pdf`;
+      a.download = nombreDescarga(res, `Inspeccion_${categoria.replace(/\s+/g, "_")}_${insp.idInspeccion}.pdf`);
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);

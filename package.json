@@ -14,6 +14,7 @@
     "audit:airtable": "tsx scripts/auditar-airtable.ts",
     "ver:tabla": "tsx scripts/ver-tabla.ts",
     "probar:informe": "tsx scripts/probar-informe.ts",
+    "probar:formatos": "tsx scripts/probar-formatos.ts",
     "probar:pdf-entregas": "tsx scripts/probar-pdf-entregas.ts",
     "probar:excel-entregas": "tsx scripts/probar-excel-entregas.ts",
     "probar:filtros-entregas": "tsx scripts/probar-filtros-entregas.ts",

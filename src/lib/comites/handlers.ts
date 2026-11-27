@@ -22,7 +22,8 @@ import {
   type CrearActaPayload,
   type ListarFiltros,
 } from "./actasRepository";
-import { validarQuorum, type ComiteTipo, type FirmaActaInput } from "./types";
+import { FORMATO_COMITE, validarQuorum, type ComiteTipo, type FirmaActaInput } from "./types";
+import { nombreArchivo } from "@/lib/documentos/listadoMaestro";
 
 function jsonError(message: string, status = 400) {
   return NextResponse.json({ success: false, message }, { status });
@@ -202,7 +203,8 @@ export async function handleDescargarPdf(
     const acta = await obtenerActaPorId(comite, id);
     if (!acta) return jsonError("Acta no encontrada", 404);
     const buf = await generarPdfActaComite({ acta });
-    const filename = `acta-${comite.toLowerCase()}-${acta.numeroActa.replace(/[^\w-]/g, "_")}.pdf`;
+    // PRC-SST-001 §7.5: FT-SST-008_ACTA-COPASST_V02_010-2026.pdf
+    const filename = nombreArchivo(FORMATO_COMITE[comite], "pdf", acta.numeroActa);
     return new Response(new Uint8Array(buf), {
       status: 200,
       headers: {

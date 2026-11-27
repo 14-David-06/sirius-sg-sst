@@ -271,18 +271,24 @@ src/
 | **Plan Anual** | `/api/programacion-capacitaciones` | `plan-anual` | ✅ |
 | **Políticas Empresariales** | `/api/politicas` | `politicas` | ✅ |
 
-**Actas de entrega — formato impreso (Sep 2026).** El Excel (`exportar`) y el
-PDF (`exportar-pdf`) comparten diseño: A4 vertical, **un acta por trabajador
-por página**, paleta sobria (azul pizarra `#1F3D5C`, franja `#DCE6EE`, bandas
-`#F5F8FA`, evidencias `#4A7A96`, cierre `#7C9A72`), logo centrado en su celda,
-firma descifrada dentro de la tabla y hasta 3 evidencias fotográficas.
+**Actas de entrega — formato impreso (PRC-SST-001 v02, Nov 2026).** El Excel
+(`exportar`) y el PDF (`exportar-pdf`) comparten diseño: A4 vertical, **un acta
+por página** (en el Excel, una por trabajador; en el PDF, una por evento de
+entrega), con el membrete institucional de `src/lib/documentos/` en cada acta
+y el pie «01 / NN · Documento controlado…». Paleta institucional §7.1 (ver
+«Estándar documental» más abajo). Código y versión salen de
+`FORMATOS.ENTREGA_EPP` (FT-SST-029) / `FORMATOS.ENTREGA_DOTACION`
+(FT-SST-023). La firma descifrada va dentro de la tabla y las evidencias
+fotográficas debajo (el Excel lleva hasta 3; el PDF, todas en filas de tres).
 
 - El filtro EPP/Dotación se hace por la **categoría del insumo**, no por el
   texto del motivo
 - La galería de fotos toma el alto que quede libre en la hoja: así el acta
-  nunca se parte en dos páginas. En el Excel eso se calcula contra el alto
-  útil de A4 dividido por la escala real de impresión (~0,96, medida
-  imprimiendo con Excel)
+  nunca se parte en dos páginas. En el PDF, entre `Y_CONTENIDO` y
+  `limiteInferior(doc)`. En el Excel, contra el alto útil de A4 dividido por
+  la escala real de impresión (~0,96, medida imprimiendo con Excel con los
+  márgenes actuales: si cambian, hay que volver a medirla), contando el
+  membrete (3 filas de 18 pt + 8 pt)
 - ExcelJS calcula la fracción de columna con una unidad propia que no son
   píxeles: las imágenes se anclan con `nativeColOff`/`nativeRowOff` en EMU
 - Los saltos de página van en la última fila de cada acta (`row.addPageBreak()`)
@@ -475,14 +481,15 @@ src/lib/informes/
 ├── handlers.ts      Sesión y lectura del periodo
 └── types.ts
 
-src/lib/pdf/corporativo.ts   Encabezado y pie Sirius (compartido)
+src/lib/documentos/          Membrete, pie y tablas del PRC-SST-001 (compartido)
 ```
 
 **Características clave:**
 - Una consulta rota no tumba el informe: cada lectura de inspecciones y
   actividades pasa por `traerOpcional` y el fallo se reporta en
-  `seccionesIncompletas` (amarillo en la UI, recuadro rojo en el PDF).
-  Accidentes y medicina laboral sí son obligatorios
+  `seccionesIncompletas` (amarillo en la UI; en el PDF, recuadro con borde
+  Azul Sirius y título en negrita). Accidentes y medicina laboral sí son
+  obligatorios
 - Las inspecciones se consultan una sola vez y se reusan en las actividades:
   el informe hace ~25 lecturas a Airtable y consolida en ~1.4 s
 - `textoSeguroPdf` transcribe la puntuación tipográfica y descarta emojis:
@@ -490,6 +497,62 @@ src/lib/pdf/corporativo.ts   Encabezado y pie Sirius (compartido)
 - PDF comprimido — sin `compress: true` pesaba 2.3 MB por el logo; ahora 51 KB
 - `npm run probar:informe [mes] [anio]` lo ejecuta contra Airtable real
 - Ver `docs/modulos/informes/README.md`
+
+### Estándar documental de los formatos — PRC-SST-001 v02 (Nov 2026)
+
+Todo PDF y Excel que genera la app sigue el *Procedimiento de Control de
+Documentos y Registros* PRC-SST-001 v02 (19/10/2026) y su plantilla
+`SIRIUS_SG_3F_Plantilla_V02.docx`. La implementación es una sola:
+
+```
+src/lib/documentos/
+├── estandar.ts        Paleta §7.1 (RGB/ARGB), leyenda del pie, fechas DD/MM/AAAA,
+│                      horas 24 h, coma decimal, «—» para celdas vacías
+├── listadoMaestro.ts  Código, versión y fecha de cada formato (espejo del
+│                      FT-SST-055) + nombreArchivo()
+├── pdf.ts             jsPDF: aplicarMembreteYPie, opcionesTabla, tablaDatos,
+│                      tituloSeccion, bandaEncabezado, bloqueFirmas, textoPdf
+└── excel.ts           ExcelJS: aplicarMembrete, configurarHoja (pie de
+                       impresión), estiloEncabezado, estiloCelda…
+```
+
+- **Una versión o fecha nueva de un formato se cambia solo en
+  `listadoMaestro.ts`.** Ningún generador escribe código, versión ni fecha
+- Membrete de tres columnas: logo · «Formato · SG-SST» + título en negrita ·
+  CÓDIGO / VERSIÓN / FECHA / PÁGINA. Pie: «01 / 06» y «Documento controlado.
+  Toda copia impresa se considera no controlada.»
+- En PDF el membrete y el pie se dibujan **al final** con
+  `aplicarMembreteYPie` (lleva «PÁGINA 01 de NN» y el total solo se conoce al
+  terminar). El contenido va de `Y_CONTENIDO` a `limiteInferior(doc)`; las
+  tablas usan `opcionesTabla(doc)` para que sus saltos respeten el membrete
+- Excel no puede numerar páginas dentro de una celda: la numeración va en el
+  pie de impresión (`PIE_IMPRESION`)
+- Solo colores de la paleta: nada de rojos, verdes ni amarillos de alerta. Un
+  resultado desfavorable va en negrita Navy (`estiloResultado`)
+- Arial → Helvetica y Consolas → Courier (fuentes estándar de PDF). No dibujan
+  `—` ni `●`: todo texto dinámico pasa por `textoPdf`/`celdaPdf`, y en PDF la
+  celda vacía es «-»
+- Logo de la plantilla en `public/documentos/logo-sirius.png`; el de la UI
+  sigue en `public/logo.png`
+- Archivos `CÓDIGO_NOMBRE-CORTO_Vxx_<detalle>` (p. ej.
+  `FT-SST-021_ASISTENCIA_V01_EVT-….xlsx`). Las pantallas usan
+  `nombreDescarga(res, …)` (`src/shared/utils`) para respetar ese nombre
+- Los formatos (FT) no llevan tabla Elaboró/Revisó/Aprobó; las firmas de quien
+  diligencia el registro sí (`bloqueFirmas`)
+- `npm run probar:formatos [nombre…]` genera una muestra de cada formato contra
+  Airtable real en `scripts/output/formatos/` (solo lectura)
+
+**Pendientes del custodio** (Listado Maestro FT-SST-055), visibles en
+`listadoMaestro.ts`:
+- Sin código: Resultado de evaluación e Informe de resultados de evaluaciones
+  salen como `FT-SST-XXX`
+- Sin fecha de versión registrada en la app: FT-SST-023, FT-SST-029 y
+  FT-SST-030 (el membrete muestra «—»)
+- Códigos duplicados: FT-SST-060 es a la vez inspección de Pirólisis y perfil
+  sociodemográfico; FT-SST-032/033/037/050 (formato general por categoría) y
+  FT-SST-066…069 nombran el mismo equipo
+- Las versiones se conservaron (001 → 01). Si el cambio de plantilla cuenta
+  como modificación (§6.12), se sube la versión en `listadoMaestro.ts`
 
 ### Autenticación de la API — `src/proxy.ts` (Nov 2026)
 
@@ -587,6 +650,7 @@ npm run test:validacion-empresa  # Prueba validación de variables de empresa en
 npm run audit:airtable           # Contrasta el código contra el esquema REAL de Airtable
 npm run ver:tabla <q>            # Muestra los campos de una tabla (busca por nombre o ID)
 npm run probar:informe           # Genera el informe mensual contra Airtable real
+npm run probar:formatos [nombre…] # Muestra de cada PDF/Excel (PRC-SST-001) en scripts/output/formatos/
 npm run probar:excel-entregas [tipo] [YYYY-MM]  # Excel de entregas + chequeo de paginación
 npm run probar:filtros-entregas                 # Acta por evento y descargas por colaborador
 npm run probar:pdf-entregas   [tipo] [YYYY-MM]  # PDF de entregas (una hoja por trabajador)
@@ -619,7 +683,7 @@ volver a llamar la API.
 
 Ver archivo `.env.example` para la lista completa. Resumen de variables principales:
 
-### Datos de la Empresa (corporativo.ts) — OBLIGATORIAS
+### Datos de la Empresa (corporativo.ts)
 ```bash
 EMPRESA_NOMBRE               # Nombre corto (aparece en logo de respaldo PDF)
 EMPRESA_RAZON_SOCIAL         # Razón social completa
@@ -629,7 +693,11 @@ EMPRESA_CORREO               # Correo electrónico corporativo
 EMPRESA_DIRECCION            # Dirección física de la sede principal
 ```
 
-**CRÍTICO:** Estas variables son **OBLIGATORIAS** para la generación de documentos PDF corporativos (informes mensuales, actas futuras, etc.). Si faltan, las funciones de PDF lanzarán error. Valida con `npm run check:env`. Ver documentación completa en `docs/configuracion/VARIABLES_EMPRESA.md`.
+Desde el estándar PRC-SST-001 (Nov 2026) el membrete de los PDF no muestra
+razón social, NIT ni datos de contacto, así que **ningún generador las exige**.
+`datosEmpresa()` en `corporativo.ts` las valida para quien las necesite
+(`npm run test:validacion-empresa`); `check:env` las sigue verificando. Ver
+`docs/configuracion/VARIABLES_EMPRESA.md`.
 
 ### Base Personal (airtable.ts)
 ```bash
@@ -799,6 +867,15 @@ JWT_SECRET                   # Secreto para tokens JWT
 
 ### Mejoras Recientes
 
+**Noviembre 2026**
+- ✅ **Formatos al estándar PRC-SST-001 v02**: los ~20 generadores PDF y Excel
+  (inspecciones, asistencia, entregas EPP, evaluaciones, inducciones, informe
+  mensual, actas de comité, perfil sociodemográfico) comparten membrete, pie,
+  paleta y tipografía desde `src/lib/documentos/`. Código, versión y fecha de
+  cada formato en `listadoMaestro.ts`
+- ✅ Corregido el código del acta COCOLAB (`F-TSST-017` → `FT-SST-017`)
+- ✅ `npm run probar:formatos`
+
 **Agosto 2026**
 - ✅ Módulo de Medicina Laboral (5 tablas, 21 endpoints, hub + 5 páginas CRUD)
 - ✅ Librería compartida `src/lib/inspecciones-emergencia/` y los 3 `route.ts`
@@ -808,7 +885,7 @@ JWT_SECRET                   # Secreto para tokens JWT
   laboral, inspecciones y actividades de P&P; los 18 indicadores legales en
   una sola tabla, en JSON y en PDF con el formato corporativo
 - ✅ `src/lib/pdf/corporativo.ts`: encabezado y pie Sirius compartidos
-  (`actaPdf.ts` y `perfilPdf.ts` conservan su copia; no se tocaron)
+  (reemplazados en Nov 2026 por `src/lib/documentos/`)
 - ✅ **UI de los 4 tipos** en `/dashboard/inspecciones-emergencia`: hub, captura
   e historial con descarga de PDF, todo desde una sola pantalla parametrizada
   por tipo. Cierra el último pendiente de estos módulos

@@ -5,6 +5,7 @@
 // Lista el periodo consultado y descarga el PDF de cada inspección.
 // ══════════════════════════════════════════════════════════
 
+import { nombreDescarga } from "@/shared/utils";
 import { useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { Download, Loader2 } from "lucide-react";
@@ -111,7 +112,7 @@ export default function HistorialInspeccionesPage() {
       const url = URL.createObjectURL(blob);
       const enlace = document.createElement("a");
       enlace.href = url;
-      enlace.download = `Inspeccion_${meta!.equipoSingular.replace(/\s+/g, "_")}_${insp.idInspeccion}.pdf`;
+      enlace.download = nombreDescarga(res, `Inspeccion_${meta!.equipoSingular.replace(/\s+/g, "_")}_${insp.idInspeccion}.pdf`);
       document.body.appendChild(enlace);
       enlace.click();
       enlace.remove();

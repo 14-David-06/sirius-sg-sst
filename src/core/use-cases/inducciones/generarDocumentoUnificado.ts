@@ -6,11 +6,34 @@
 //   Última pág.  → Certificado con estilo acta COPASST y firmas
 // ══════════════════════════════════════════════════════════
 
-import fs from "fs";
-import path from "path";
 import jsPDF from "jspdf";
-import autoTable from "jspdf-autotable";
+import autoTable, { type CellInput, type RowInput } from "jspdf-autotable";
 import { decryptAES } from "@/lib/firmaCrypto";
+import {
+  RGB,
+  formatearFecha,
+  formatearHora,
+  formatearNumero,
+  formatearPorcentaje,
+} from "@/lib/documentos/estandar";
+import { FORMATOS } from "@/lib/documentos/listadoMaestro";
+import {
+  MARGEN_X,
+  Y_CONTENIDO,
+  anchoContenido,
+  aplicarMembreteYPie,
+  asegurarEspacio,
+  bloqueFirmas,
+  celdaPdf,
+  estiloResultado,
+  finTabla,
+  nuevaPagina,
+  opcionesTabla,
+  parrafo,
+  tablaDatos,
+  textoPdf,
+  tituloSeccion,
+} from "@/lib/documentos/pdf";
 import { induccionesRepository } from "@/infrastructure/repositories/airtableInduccionesRepository";
 import {
   extractS3KeyFromUrl,
@@ -60,8 +83,6 @@ interface DocumentoUnificadoSnapshot {
   createdAt: string;
 }
 
-type DocAT = jsPDF & { lastAutoTable: { finalY: number } };
-
 // ── Etiquetas legibles de los temas de la constancia ────────
 const TEMAS_SECCIONES: Array<{ titulo: string; items: Array<[string, string]> }> = [
   {
@@ -110,24 +131,6 @@ const TEMAS_SECCIONES: Array<{ titulo: string; items: Array<[string, string]> }>
   },
 ];
 
-const C = {
-  VERDE: [0, 182, 2] as [number, number, number],
-  AZUL: [1, 84, 172] as [number, number, number],
-  NEGRO: [26, 26, 51] as [number, number, number],
-  BLANCO: [255, 255, 255] as [number, number, number],
-  GRIS_CLARO: [242, 242, 242] as [number, number, number],
-  GRIS_TEXTO: [100, 100, 115] as [number, number, number],
-  ROJO: [200, 50, 50] as [number, number, number],
-  VERDE_OK: [30, 140, 60] as [number, number, number],
-  NARANJA: [190, 110, 0] as [number, number, number],
-} as const;
-
-const EMPRESA = "SIRIUS REGENERATIVE SOLUTIONS S.A.S. ZOMAC.";
-const NIT = "901.377.064-8";
-const TELEFONO = "320 9568566";
-const CORREO = "adm@siriusregenerative.com";
-const PLANTACION = "Barranca de Upía, km 7 vía Cabuyaro, Meta, Colombia";
-
 function etiquetasPresentador(rol?: string) {
   if (!rol) {
     return {
@@ -145,135 +148,6 @@ function etiquetasPresentador(rol?: string) {
   };
 }
 
-function formatearFecha(fecha: string): string {
-  try {
-    // Agregar hora para evitar problemas con zona horaria
-    // Si la fecha es YYYY-MM-DD, agregar T12:00:00 para interpretarla correctamente
-    const fechaConHora = fecha.includes('T') ? fecha : `${fecha}T12:00:00`;
-    return new Date(fechaConHora).toLocaleDateString("es-CO", {
-      year: "numeric",
-      month: "long",
-      day: "numeric",
-      timeZone: "America/Bogota",
-    });
-  } catch {
-    return fecha;
-  }
-}
-
-function loadLogoBase64(): string | null {
-  try {
-    const p = path.join(process.cwd(), "public", "logo.png");
-    if (fs.existsSync(p)) {
-      return fs.readFileSync(p).toString("base64");
-    }
-  } catch {
-    // continuar sin logo
-  }
-  return null;
-}
-
-function drawLogoFallback(doc: jsPDF, x: number, y: number, w: number, h: number): void {
-  doc.setFillColor(...C.VERDE);
-  doc.roundedRect(x + 3, y + 3, w - 6, h - 6, 2, 2, "F");
-  doc.setTextColor(...C.BLANCO);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(12);
-  doc.text("SIRIUS", x + w / 2, y + h / 2 + 1.5, { align: "center" });
-}
-
-function renderEncabezado(doc: jsPDF, y: number, M: number, CW: number, tituloFormato: string, logo64: string | null): number {
-  const H = 33;
-  const cL = 40;
-  const cC = 54;
-  const cM = CW - cL - cC;
-
-  doc.setDrawColor(...C.NEGRO);
-  doc.setLineWidth(0.4);
-  doc.rect(M, y, CW, H);
-  doc.line(M + cL, y, M + cL, y + H);
-  doc.line(M + cL + cM, y, M + cL + cM, y + H);
-
-  if (logo64) {
-    try {
-      doc.addImage(`data:image/png;base64,${logo64}`, "PNG", M + 4, y + 4, cL - 8, H - 8);
-    } catch {
-      drawLogoFallback(doc, M, y, cL, H);
-    }
-  } else {
-    drawLogoFallback(doc, M, y, cL, H);
-  }
-
-  const cx = M + cL;
-  doc.setTextColor(...C.NEGRO);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(9.5);
-  doc.text(EMPRESA, cx + cM / 2, y + 8, { align: "center" });
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(8.5);
-  doc.text(`NIT. ${NIT}`, cx + cM / 2, y + 13.5, { align: "center" });
-
-  doc.setDrawColor(...C.GRIS_TEXTO);
-  doc.setLineWidth(0.15);
-  doc.line(cx + 5, y + 17, cx + cM - 5, y + 17);
-
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(8.5);
-  doc.setTextColor(...C.AZUL);
-  const fmtLines = doc.splitTextToSize(tituloFormato, cM - 8) as string[];
-  doc.text(fmtLines, cx + cM / 2, y + 20 + (fmtLines.length === 1 ? 4 : 2), {
-    align: "center",
-  });
-
-  const ccx = M + cL + cM;
-  const rH = H / 3;
-  doc.setDrawColor(...C.NEGRO);
-  doc.setLineWidth(0.3);
-  doc.line(ccx, y + rH, ccx + cC, y + rH);
-  doc.line(ccx, y + 2 * rH, ccx + cC, y + 2 * rH);
-  doc.setTextColor(...C.NEGRO);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(7.5);
-  doc.text("CODIGO: FT-SST-025", ccx + cC / 2, y + rH / 2 + 1.5, { align: "center" });
-  doc.setFont("helvetica", "normal");
-  doc.text("VERSION: 1", ccx + cC / 2, y + rH + rH / 2 + 1.5, { align: "center" });
-  doc.text("FECHA EDICION: 2026-01-01", ccx + cC / 2, y + 2 * rH + rH / 2 + 1.5, { align: "center" });
-
-  return y + H + 3;
-}
-
-function renderTituloBanda(doc: jsPDF, y: number, M: number, CW: number, titulo: string): number {
-  doc.setFillColor(...C.NEGRO);
-  doc.rect(M, y, CW, 9.5, "F");
-  doc.setTextColor(...C.BLANCO);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(10.5);
-  doc.text(titulo, M + CW / 2, y + 6.6, { align: "center" });
-  return y + 14;
-}
-
-function renderPiePagina(doc: jsPDF, M: number, CW: number, PW: number, PH: number, pagina: number, total: number): void {
-  const y0 = PH - 22;
-  doc.setDrawColor(...C.VERDE);
-  doc.setLineWidth(0.8);
-  doc.line(M, y0, M + CW, y0);
-
-  const footerLine1 =
-    `Sirius Regenerative Solutions SAS Zomac / Nit: ${NIT} / Teléfono: ${TELEFONO} / Correo: ${CORREO}`;
-  const footerLine2 = `Plantación: ${PLANTACION}`;
-
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(6.5);
-  doc.setTextColor(...C.NEGRO);
-  doc.text(footerLine1, M + CW / 2, y0 + 4.5, { align: "center" });
-  doc.text(footerLine2, M + CW / 2, y0 + 9, { align: "center" });
-
-  doc.setFont("helvetica", "italic");
-  doc.setFontSize(6.5);
-  doc.setTextColor(...C.GRIS_TEXTO);
-  doc.text(`Pág. ${pagina} / ${total}`, PW - M, y0 + 9, { align: "right" });
-}
-
 function extraerFirmaDataUrl(valor?: string | null): string | null {
   if (!valor) return null;
   if (valor.startsWith("data:image/")) return valor;
@@ -286,360 +160,302 @@ function extraerFirmaDataUrl(valor?: string | null): string | null {
   }
 }
 
-function drawSignatureBox(
-  doc: jsPDF,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  titulo: string,
-  nombre: string,
-  linea2: string,
-  signatureDataUrl: string | null,
-  pendienteTexto: string,
-  isResponsableSST: boolean = false
-): void {
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(9);
-  doc.setTextColor(...C.AZUL);
-  doc.text(titulo, x, y);
+// ── Formato FT-SST-025 (PRC-SST-001 v02) ────────────────────
+// Un solo documento con tres partes. El membrete lleva el título de la parte
+// que muestra cada página; la constancia usa el título del Listado Maestro.
+const FORMATO = FORMATOS.INDUCCION;
+const TITULO_EVALUACION = "Resultado de la Evaluación de Inducción";
+const TITULO_CERTIFICADO = "Certificado de Inducción y/o Reinducción";
 
-  doc.setDrawColor(...C.NEGRO);
-  doc.setLineWidth(0.3);
-  doc.rect(x, y + 4, w, h);
+/** Alto del recuadro de firma en el certificado. */
+const ALTO_FIRMA_CERTIFICADO = 28;
 
-  if (signatureDataUrl) {
-    try {
-      // Firma del responsable SST - IMAGEN mucho más grande dentro del mismo recuadro
-      if (isResponsableSST) {
-        // Márgenes ultra-mínimos para maximizar la imagen
-        const marginTop = 4;
-        const marginBottom = 9; // Espacio mínimo para nombre y línea
-        const marginHorizontal = 0.5;
+/** Hora de 24 horas; si el valor guardado no se reconoce, se deja tal cual. */
+function hora(valor?: string | null): string {
+  return formatearHora(valor, "") || textoPdf(valor) || "-";
+}
 
-        // Dimensiones de la imagen maximizadas
-        const imgW = w - (marginHorizontal * 2); // 99.5% del ancho del recuadro
-        const imgH = h - marginTop - marginBottom; // Máxima altura posible
+/** Sin decimales si el valor es entero (90 %), con uno si no (87,5 %). */
+function decimales(n: number): number {
+  return Number.isInteger(n) ? 0 : 1;
+}
 
-        // Centrado perfecto
-        const imgX = x + marginHorizontal;
-        const imgY = y + marginTop + 1;
-
-        doc.addImage(signatureDataUrl, "PNG", imgX, imgY, imgW, imgH);
-      } else {
-        // Firma del colaborador (tamaño normal)
-        doc.addImage(signatureDataUrl, "PNG", x + 3, y + 7, w - 6, h - 26);
-      }
-    } catch {
-      // Ignorar error de imagen inválida
-    }
-  } else {
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(8);
-    doc.setTextColor(...C.GRIS_TEXTO);
-    doc.text(pendienteTexto, x + w / 2, y + 18, { align: "center" });
-  }
-
-  doc.setDrawColor(...C.GRIS_TEXTO);
-  doc.setLineWidth(0.4);
-  doc.line(x + 8, y + h - 8, x + w - 8, y + h - 8);
-
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(8.5);
-  doc.setTextColor(...C.NEGRO);
-  doc.text(nombre, x + w / 2, y + h - 4, { align: "center" });
-
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(7.5);
-  doc.text(linea2, x + w / 2, y + h - 0.5, { align: "center" });
+function sinDosPuntos(etiqueta: string): string {
+  return etiqueta.replace(/:\s*$/, "");
 }
 
 // ══════════════════════════════════════════════════════════
 // Página 1: Constancia
 // ══════════════════════════════════════════════════════════
-function dibujarConstancia(pdf: jsPDF, registro: RegistroInduccion, constancia: ConstanciaInput, logo64: string | null): void {
-  const PW = pdf.internal.pageSize.getWidth();
-  const PH = pdf.internal.pageSize.getHeight();
-  const M = 12;
-  const CW = PW - M * 2;
-
-  let y = M;
-  y = renderEncabezado(pdf, y, M, CW, "FORMATO CONSTANCIA DE INDUCCIÓN / REINDUCCIÓN", logo64);
-  y = renderTituloBanda(pdf, y, M, CW, "CONSTANCIA DE INDUCCIÓN Y/O REINDUCCIÓN");
-
+function dibujarConstancia(pdf: jsPDF, registro: RegistroInduccion, constancia: ConstanciaInput): void {
   const tipoTexto = registro.tipo === "Induccion" ? "Inducción" : "Reinducción";
+  const presentador = etiquetasPresentador(constancia.rolPresentador);
 
-  autoTable(pdf, {
-    startY: y,
-    margin: { left: M, right: M, bottom: 28 },
-    tableWidth: CW,
-    theme: "plain",
-    styles: {
-      fontSize: 8.5,
-      cellPadding: { top: 2, bottom: 2, left: 3, right: 3 },
-      lineColor: C.NEGRO,
-      lineWidth: 0.3,
-      textColor: C.NEGRO,
-      overflow: "linebreak",
-    },
-    columnStyles: {
-      0: { fontStyle: "bold", cellWidth: CW * 0.22, fillColor: C.GRIS_CLARO },
-      1: { fontStyle: "normal", cellWidth: CW * 0.28 },
-      2: { fontStyle: "bold", cellWidth: CW * 0.22, fillColor: C.GRIS_CLARO },
-      3: { fontStyle: "normal", cellWidth: CW * 0.28 },
-    },
-    body: [
-      ["Colaborador:", registro.nombreEmpleado, "Documento:", registro.numeroDocumento],
-      ["Cargo:", registro.cargo, "Tipo:", tipoTexto],
-      ["Fecha realización:", formatearFecha(constancia.fechaRealizacion || registro.fechaRealizacion), "Lugar:", constancia.lugarRealizacion || "—"],
-      ["Hora inicio:", constancia.horaInicio || "—", "Hora fin:", constancia.horaFin || "—"],
-      [etiquetasPresentador(constancia.rolPresentador).campo, constancia.responsableSST || registro.responsableSST, "ID Inducción:", registro.idInduccion],
+  let y = tablaDatos(
+    pdf,
+    [
+      ["Colaborador", registro.nombreEmpleado],
+      ["Documento", registro.numeroDocumento],
+      ["Cargo", registro.cargo],
+      ["Tipo", tipoTexto],
+      ["Fecha de realización", formatearFecha(constancia.fechaRealizacion || registro.fechaRealizacion, "")],
+      ["Lugar", constancia.lugarRealizacion],
+      ["Hora de inicio", hora(constancia.horaInicio)],
+      ["Hora de fin", hora(constancia.horaFin)],
+      [sinDosPuntos(presentador.campo), constancia.responsableSST || registro.responsableSST],
+      ["ID inducción", registro.idInduccion],
     ],
-  });
+    Y_CONTENIDO
+  );
+  y += 6;
 
-  y = (pdf as DocAT).lastAutoTable.finalY + 6;
+  y = tituloSeccion(pdf, "Temas tratados durante la inducción / reinducción", y);
 
-  y = renderTituloBanda(pdf, y, M, CW, "TEMAS TRATADOS DURANTE LA INDUCCIÓN/REINDUCCIÓN");
+  const CW = anchoContenido(pdf);
+  const anchoTratado = 16;
+  const anchoTema = CW / 2 - anchoTratado;
 
-  pdf.setFont("helvetica", "normal");
-  pdf.setFontSize(8.2);
-  pdf.setTextColor(...C.NEGRO);
+  const celdasTema = ([key, label]: [string, string]): RowInput => {
+    const marcado = constancia.temas?.[key] !== false;
+    return [
+      celdaPdf(label),
+      { content: marcado ? "Sí" : "No", styles: { halign: "center", ...estiloResultado(!marcado) } },
+    ];
+  };
 
   for (const seccion of TEMAS_SECCIONES) {
-    pdf.setFont("helvetica", "bold");
-    pdf.setFontSize(9);
-    pdf.setTextColor(...C.AZUL);
-    pdf.text(seccion.titulo, M, y);
-    y += 4.5;
-
-    pdf.setFont("helvetica", "normal");
-    pdf.setFontSize(8.2);
-    pdf.setTextColor(...C.NEGRO);
-
     const mitad = Math.ceil(seccion.items.length / 2);
-    const colW = CW / 2;
+    const filas: RowInput[] = [];
+    for (let i = 0; i < mitad; i++) {
+      const izquierda = seccion.items[i];
+      const derecha = seccion.items[i + mitad];
+      filas.push([
+        ...(celdasTema(izquierda) as CellInput[]),
+        ...(derecha ? (celdasTema(derecha) as CellInput[]) : [{ content: "", colSpan: 2 }]),
+      ]);
+    }
 
-    seccion.items.forEach(([key, label], idx) => {
-      const col = idx < mitad ? 0 : 1;
-      const row = idx < mitad ? idx : idx - mitad;
-      const x = M + col * colW;
-      const yy = y + row * 4.5;
-      const marcado = constancia.temas?.[key] !== false;
-      pdf.text(`${marcado ? "[X]" : "[ ]"} ${label}`, x, yy);
+    y = asegurarEspacio(pdf, y, 20);
+    autoTable(pdf, {
+      ...opcionesTabla(pdf),
+      startY: y,
+      head: [[{ content: seccion.titulo, colSpan: 4, styles: { halign: "left" } }]],
+      body: filas,
+      columnStyles: {
+        0: { cellWidth: anchoTema },
+        1: { cellWidth: anchoTratado },
+        2: { cellWidth: anchoTema },
+        3: { cellWidth: anchoTratado },
+      },
     });
-
-    y += mitad * 4.5 + 3;
+    y = finTabla(pdf) + 3;
   }
 
   if (constancia.observaciones?.trim()) {
-    y = Math.min(y + 2, PH - 45);
-    pdf.setFont("helvetica", "bold");
-    pdf.setFontSize(9);
-    pdf.setTextColor(...C.AZUL);
-    pdf.text("Observaciones:", M, y);
-    y += 4;
-
-    pdf.setFont("helvetica", "normal");
-    pdf.setFontSize(8.3);
-    pdf.setTextColor(...C.NEGRO);
-    const obs = pdf.splitTextToSize(constancia.observaciones.trim(), CW);
-    pdf.text(obs, M, y);
+    y += 3;
+    y = tituloSeccion(pdf, "Observaciones", y);
+    parrafo(pdf, constancia.observaciones.trim(), y);
   }
 }
 
 // ══════════════════════════════════════════════════════════
 // Página 2..N: Evaluación con respuestas
+// Devuelve la página donde empieza.
 // ══════════════════════════════════════════════════════════
-function dibujarEvaluacion(pdf: jsPDF, evaluacion: EvaluacionInput, logo64: string | null): void {
-  pdf.addPage("letter", "portrait");
-
-  const PW = pdf.internal.pageSize.getWidth();
-  const PH = pdf.internal.pageSize.getHeight();
-  const M = 12;
-  const CW = PW - M * 2;
-  const FOOTER_H = 24;
-
-  let y = M;
-  y = renderEncabezado(pdf, y, M, CW, "FORMATO RESULTADO EVALUACIÓN DE INDUCCIÓN", logo64);
-  y = renderTituloBanda(pdf, y, M, CW, "EVALUACIÓN: RESPUESTAS DEL COLABORADOR");
+function dibujarEvaluacion(pdf: jsPDF, evaluacion: EvaluacionInput): number {
+  let y = nuevaPagina(pdf);
+  const pagina = pdf.getNumberOfPages();
 
   const aprobada = evaluacion.aprobada;
   autoTable(pdf, {
+    ...opcionesTabla(pdf, { tamano: 9.5 }),
     startY: y,
-    margin: { left: M, right: M, bottom: 28 },
-    tableWidth: CW,
-    theme: "plain",
-    styles: {
-      fontSize: 9,
-      cellPadding: { top: 2.2, bottom: 2.2, left: 3, right: 3 },
-      lineColor: aprobada ? C.VERDE_OK : C.ROJO,
-      lineWidth: 0.4,
-      textColor: C.NEGRO,
-    },
-    columnStyles: {
-      0: { fontStyle: "bold", cellWidth: CW * 0.35, fillColor: C.GRIS_CLARO },
-      1: { fontStyle: "normal", cellWidth: CW * 0.65 },
-    },
-    body: [
-      ["Estado:", aprobada ? "Aprobada" : "No aprobada"],
-      ["Calificación:", `${evaluacion.puntaje}%`],
-      ["Puntaje obtenido:", `${evaluacion.puntajeObtenido}/${evaluacion.puntajeMaximo}`],
-    ],
+    head: [["Estado", "Calificación", "Puntaje obtenido"]],
+    body: [[
+      { content: aprobada ? "Aprobada" : "No aprobada", styles: { fontStyle: "bold" } },
+      formatearPorcentaje(evaluacion.puntaje, decimales(evaluacion.puntaje)),
+      `${formatearNumero(evaluacion.puntajeObtenido, decimales(evaluacion.puntajeObtenido))} / ` +
+        formatearNumero(evaluacion.puntajeMaximo, decimales(evaluacion.puntajeMaximo)),
+    ]],
+    bodyStyles: { halign: "center" },
   });
+  y = finTabla(pdf) + 6;
 
-  y = (pdf as DocAT).lastAutoTable.finalY + 6;
+  y = tituloSeccion(pdf, "Respuestas del colaborador", y);
 
   const detalleOrdenado = [...evaluacion.detalle].sort((a, b) => a.orden - b.orden);
 
-  for (let i = 0; i < detalleOrdenado.length; i++) {
-    const item = detalleOrdenado[i];
-
-    const preguntaLines = pdf.splitTextToSize(`${i + 1}. ${item.pregunta}`, CW - 2) as string[];
-    const respLines = pdf.splitTextToSize(`Tu respuesta: ${item.respuestaUsuario}`, CW - 8) as string[];
-    const correctaLines = item.esCorrecta
-      ? []
-      : (pdf.splitTextToSize(`Respuesta correcta: ${item.respuestaCorrecta}`, CW - 8) as string[]);
-
-    const needed = preguntaLines.length * 4.2 + respLines.length * 3.8 + correctaLines.length * 3.8 + 10;
-    if (y + needed > PH - FOOTER_H - 4) {
-      pdf.addPage("letter", "portrait");
-      y = 16;
-    }
-
-    pdf.setFont("helvetica", "bold");
-    pdf.setFontSize(8.8);
-    pdf.setTextColor(...C.NEGRO);
-    pdf.text(preguntaLines, M, y);
-    y += preguntaLines.length * 4.2;
-
-    pdf.setFont("helvetica", "normal");
-    pdf.setFontSize(8.3);
-    pdf.setTextColor(...(item.esCorrecta ? C.VERDE_OK : C.ROJO));
-    pdf.text(item.esCorrecta ? "[Correcta]" : "[Incorrecta]", M, y);
-
-    pdf.setTextColor(...C.NEGRO);
-    pdf.text(respLines, M + 18, y);
-    y += respLines.length * 3.8;
-
+  // Una pregunta incorrecta ocupa dos filas (la respuesta correcta va debajo):
+  // las franjas alternas se calculan por pregunta.
+  const preguntaDeFila: number[] = [];
+  const body: RowInput[] = [];
+  detalleOrdenado.forEach((item, i) => {
+    body.push([
+      // Si es incorrecta, el N.º abarca también la fila de la respuesta
+      // correcta: así AutoTable no las separa en el salto de página.
+      { content: String(i + 1), rowSpan: item.esCorrecta ? 1 : 2, styles: { halign: "center" } },
+      celdaPdf(item.pregunta),
+      celdaPdf(item.respuestaUsuario),
+      {
+        content: item.esCorrecta ? "Correcta" : "Incorrecta",
+        styles: { halign: "center", ...estiloResultado(!item.esCorrecta) },
+      },
+    ]);
+    preguntaDeFila.push(i);
     if (!item.esCorrecta) {
-      pdf.setTextColor(...C.VERDE_OK);
-      pdf.text(correctaLines, M + 6, y);
-      y += correctaLines.length * 3.8;
+      body.push([
+        {
+          content: `Respuesta correcta: ${celdaPdf(item.respuestaCorrecta)}`,
+          colSpan: 3,
+          styles: { fontStyle: "italic", fontSize: 7.5, textColor: RGB.GRIS_AUXILIAR },
+        },
+      ]);
+      preguntaDeFila.push(i);
     }
+  });
 
-    y += 3;
-  }
+  autoTable(pdf, {
+    ...opcionesTabla(pdf),
+    startY: y,
+    head: [["N.º", "Pregunta", "Respuesta del colaborador", "Resultado"]],
+    body,
+    alternateRowStyles: {},
+    columnStyles: {
+      0: { cellWidth: 10 },
+      2: { cellWidth: 60 },
+      3: { cellWidth: 22 },
+    },
+    didParseCell: (data) => {
+      if (data.section !== "body") return;
+      const pregunta = preguntaDeFila[data.row.index] ?? 0;
+      data.cell.styles.fillColor = pregunta % 2 === 0 ? RGB.AZUL_FILA_PAR : RGB.BLANCO;
+    },
+  });
+
+  return pagina;
 }
 
 // ══════════════════════════════════════════════════════════
-// Última página: Certificado estilo acta COPASST + firmas
+// Última página: Certificado y firmas
+// Devuelve la página donde empieza.
 // ══════════════════════════════════════════════════════════
 function dibujarCertificado(
   pdf: jsPDF,
   registro: RegistroInduccion,
   firmaEmpleadoDataUrl: string | null,
   firmaResponsableDataUrl: string | null,
-  logo64: string | null,
   rolPresentador?: string
-): void {
+): number {
   const etiquetas = etiquetasPresentador(rolPresentador);
-  pdf.addPage("letter", "portrait");
-
-  const PW = pdf.internal.pageSize.getWidth();
-  const PH = pdf.internal.pageSize.getHeight();
-  const M = 12;
-  const CW = PW - M * 2;
-
-  let y = M;
-  y = renderEncabezado(pdf, y, M, CW, "FORMATO CERTIFICADO DE INDUCCIÓN Y/O REINDUCCIÓN", logo64);
-  y = renderTituloBanda(pdf, y, M, CW, "CERTIFICADO DE INDUCCIÓN Y/O REINDUCCIÓN");
+  let y = nuevaPagina(pdf);
+  const pagina = pdf.getNumberOfPages();
 
   const tipoTexto = registro.tipo === "Induccion" ? "inducción" : "reinducción";
-
   const textoPrincipal =
     `Se certifica que ${registro.nombreEmpleado.toUpperCase()}, identificado(a) con documento ` +
     `${registro.numeroDocumento}, completó satisfactoriamente la ${tipoTexto} en Seguridad y Salud ` +
     `en el Trabajo (SG-SST), en el cargo ${registro.cargo}.`;
 
-  pdf.setFont("helvetica", "normal");
-  pdf.setFontSize(10);
-  pdf.setTextColor(...C.NEGRO);
-  const bodyLines = pdf.splitTextToSize(textoPrincipal, CW);
-  pdf.text(bodyLines, M, y);
-  y += bodyLines.length * 5 + 3;
+  y = parrafo(pdf, textoPrincipal, y, { tamano: 10, color: RGB.NEGRO });
+  y += 3;
 
-  autoTable(pdf, {
-    startY: y,
-    margin: { left: M, right: M, bottom: 28 },
-    tableWidth: CW,
-    theme: "plain",
-    styles: {
-      fontSize: 8.8,
-      cellPadding: { top: 2, bottom: 2, left: 3, right: 3 },
-      lineColor: C.NEGRO,
-      lineWidth: 0.3,
-      textColor: C.NEGRO,
-      overflow: "linebreak",
-    },
-    columnStyles: {
-      0: { fontStyle: "bold", cellWidth: CW * 0.28, fillColor: C.GRIS_CLARO },
-      1: { fontStyle: "normal", cellWidth: CW * 0.22 },
-      2: { fontStyle: "bold", cellWidth: CW * 0.28, fillColor: C.GRIS_CLARO },
-      3: { fontStyle: "normal", cellWidth: CW * 0.22 },
-    },
-    body: [
-      ["ID Inducción:", registro.idInduccion, "Tipo:", registro.tipo],
-      ["Fecha realización:", formatearFecha(registro.fechaRealizacion), "Fecha vencimiento:", formatearFecha(registro.fechaVencimiento)],
-      [etiquetas.campo, registro.responsableSST, "Evaluación:", `${registro.puntajeEvaluacion ?? 0}% - ${registro.estadoEvaluacion}`],
+  const puntaje = registro.puntajeEvaluacion ?? 0;
+  y = tablaDatos(
+    pdf,
+    [
+      ["ID inducción", registro.idInduccion],
+      ["Tipo", registro.tipo === "Induccion" ? "Inducción" : "Reinducción"],
+      ["Fecha de realización", formatearFecha(registro.fechaRealizacion, "")],
+      ["Fecha de vencimiento", formatearFecha(registro.fechaVencimiento, "")],
+      [sinDosPuntos(etiquetas.campo), registro.responsableSST],
+      ["Evaluación", `${formatearPorcentaje(puntaje, decimales(puntaje))} · ${registro.estadoEvaluacion || "-"}`],
     ],
+    y
+  );
+  y += 8;
+
+  // Título y firmas en la misma página.
+  y = asegurarEspacio(pdf, y, 14 + ALTO_FIRMA_CERTIFICADO + 17);
+  y = tituloSeccion(pdf, "Firmas", y);
+  y += 2;
+
+  const firmas: [string | null, string][] = [
+    [firmaEmpleadoDataUrl, "Pendiente de firma"],
+    [firmaResponsableDataUrl, etiquetas.pendiente],
+  ];
+  bloqueFirmas(
+    pdf,
+    [
+      {
+        rol: "Colaborador",
+        nombre: registro.nombreEmpleado,
+        cargo: `C.C. ${registro.numeroDocumento}`,
+        imagen: firmaEmpleadoDataUrl,
+      },
+      {
+        rol: etiquetas.cargo,
+        nombre: registro.responsableSST,
+        imagen: firmaResponsableDataUrl,
+      },
+    ],
+    y,
+    { porFila: 2, altoFirma: ALTO_FIRMA_CERTIFICADO }
+  );
+
+  // Donde falta la imagen, el recuadro dice qué firma está pendiente.
+  // Misma geometría que `bloqueFirmas`: dos columnas separadas 6 mm.
+  const ancho = (anchoContenido(pdf) - 6) / 2;
+  firmas.forEach(([imagen, pendiente], j) => {
+    if (imagen) return;
+    pdf.setFont("helvetica", "italic");
+    pdf.setFontSize(8);
+    pdf.setTextColor(...RGB.GRIS_AUXILIAR);
+    pdf.text(textoPdf(pendiente), MARGEN_X + j * (ancho + 6) + ancho / 2, y + ALTO_FIRMA_CERTIFICADO / 2 + 1, {
+      align: "center",
+    });
   });
 
-  y = (pdf as DocAT).lastAutoTable.finalY + 8;
-
-  // Ambas cajas del MISMO tamaño
-  const boxW = (CW - 12) / 2;
-  const boxH = 48;
-
-  drawSignatureBox(
-    pdf,
-    M,
-    y,
-    boxW,
-    boxH,
-    "Firma colaborador:",
-    registro.nombreEmpleado,
-    `CC ${registro.numeroDocumento}`,
-    firmaEmpleadoDataUrl,
-    "Pendiente de firma",
-    false // No es responsable SST
-  );
-
-  drawSignatureBox(
-    pdf,
-    M + boxW + 12,
-    y,
-    boxW,
-    boxH,
-    etiquetas.firma,
-    registro.responsableSST,
-    etiquetas.cargo,
-    firmaResponsableDataUrl,
-    etiquetas.pendiente,
-    true // ES responsable SST - SOLO la imagen de la firma es más grande
-  );
+  return pagina;
 }
 
-function aplicarPieCorporativoEnTodasLasPaginas(pdf: jsPDF): void {
-  const PW = pdf.internal.pageSize.getWidth();
-  const PH = pdf.internal.pageSize.getHeight();
-  const M = 12;
-  const CW = PW - M * 2;
-  const totalPaginas = pdf.getNumberOfPages();
+/**
+ * Arma el PDF del FT-SST-025 (constancia + evaluación + certificado) con el
+ * membrete y el pie institucionales. No sube nada: eso lo hace el caso de uso.
+ */
+export function construirDocumentoUnificadoPdf(
+  registro: RegistroInduccion,
+  constancia: ConstanciaInput,
+  evaluacion: EvaluacionInput | null,
+  firmaEmpleadoDataUrl: string | null,
+  firmaResponsableDataUrl: string | null
+): Buffer {
+  const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "letter", compress: true });
 
-  for (let p = 1; p <= totalPaginas; p++) {
-    pdf.setPage(p);
-    renderPiePagina(pdf, M, CW, PW, PH, p, totalPaginas);
+  dibujarConstancia(pdf, registro, constancia);
+
+  let paginaEvaluacion = Number.POSITIVE_INFINITY;
+  if (evaluacion && Array.isArray(evaluacion.detalle) && evaluacion.detalle.length > 0) {
+    paginaEvaluacion = dibujarEvaluacion(pdf, evaluacion);
   }
+
+  const paginaCertificado = dibujarCertificado(
+    pdf,
+    registro,
+    firmaEmpleadoDataUrl,
+    firmaResponsableDataUrl,
+    constancia.rolPresentador
+  );
+
+  aplicarMembreteYPie(pdf, FORMATO, {
+    titulo: (p) =>
+      p >= paginaCertificado
+        ? TITULO_CERTIFICADO
+        : p >= paginaEvaluacion
+          ? TITULO_EVALUACION
+          : FORMATO.titulo,
+  });
+
+  return Buffer.from(pdf.output("arraybuffer"));
 }
 
 /**
@@ -677,24 +493,18 @@ export async function generarDocumentoUnificado(
     throw new Error("Inducción no encontrada");
   }
 
-  const logo64 = loadLogoBase64();
   const firmaEmpleadoFinal =
     firmaEmpleadoDataUrl || extraerFirmaDataUrl(registro.firmaUrl) || null;
   const firmaResponsableFinal =
     firmaResponsableSSTDataUrl || extraerFirmaDataUrl(registro.firmaResponsableSST) || null;
 
-  const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "letter" });
-
-  dibujarConstancia(pdf, registro, constancia, logo64);
-
-  if (evaluacion && Array.isArray(evaluacion.detalle) && evaluacion.detalle.length > 0) {
-    dibujarEvaluacion(pdf, evaluacion, logo64);
-  }
-
-  dibujarCertificado(pdf, registro, firmaEmpleadoFinal, firmaResponsableFinal, logo64, constancia.rolPresentador);
-  aplicarPieCorporativoEnTodasLasPaginas(pdf);
-
-  const pdfBuffer = Buffer.from(pdf.output("arraybuffer"));
+  const pdfBuffer = construirDocumentoUnificadoPdf(
+    registro,
+    constancia,
+    evaluacion,
+    firmaEmpleadoFinal,
+    firmaResponsableFinal
+  );
   const s3Key = `${induccionesModuleConfig.s3PrefixCertificados}/${registro.idInduccion}-${Date.now()}.pdf`;
   const { url: documentoUrl } = await uploadToS3(s3Key, pdfBuffer, "application/pdf");
 

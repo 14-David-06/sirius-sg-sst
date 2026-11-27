@@ -1,6 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import fs from "fs";
-import path from "path";
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 import {
@@ -8,6 +6,24 @@ import {
   getSGSSTUrl,
   getSGSSTHeaders,
 } from "@/infrastructure/config/airtableSGSST";
+import { formatearFecha } from "@/lib/documentos/estandar";
+import { FORMATOS, nombreArchivo } from "@/lib/documentos/listadoMaestro";
+import {
+  Y_CONTENIDO,
+  aplicarMembreteYPie,
+  asegurarEspacio,
+  bandaEncabezado,
+  bloqueFirmas,
+  celdaPdf,
+  estiloResultado,
+  finTabla,
+  opcionesTabla,
+  parrafo,
+  tablaDatos,
+  tituloSeccion,
+} from "@/lib/documentos/pdf";
+
+const FORMATO = FORMATOS.INSPECCION_KIT_DERRAMES;
 
 // ══════════════════════════════════════════════════════════
 // Tipos
@@ -61,17 +77,6 @@ interface InspeccionCompleta {
 }
 
 // ══════════════════════════════════════════════════════════
-// Colores (RGB)
-// ══════════════════════════════════════════════════════════
-const COLORS = {
-  HEADER_BLUE: [141, 180, 226] as [number, number, number],
-  WHITE: [255, 255, 255] as [number, number, number],
-  BLACK: [0, 0, 0] as [number, number, number],
-  LIGHT_GRAY: [242, 242, 242] as [number, number, number],
-  CAT_BLUE: [68, 114, 196] as [number, number, number],
-};
-
-// ══════════════════════════════════════════════════════════
 // Helpers
 // ══════════════════════════════════════════════════════════
 async function fetchAllRecords(
@@ -100,375 +105,129 @@ async function fetchAllRecords(
   return all;
 }
 
-function formatFechaLarga(iso: string | undefined | null): string {
-  if (!iso) return "";
-  try {
-    // Airtable entrega fechas solo-dia (YYYY-MM-DD) que JS interpreta como medianoche UTC;
-    // anadir mediodia evita que el informe muestre un dia menos en America/Bogota
-    const date = iso.includes("T") ? new Date(iso) : new Date(iso + "T12:00:00");
-    return date.toLocaleDateString("es-CO", {
-      timeZone: "America/Bogota",
-      day: "2-digit",
-      month: "2-digit",
-      year: "numeric",
-    });
-  } catch {
-    return iso;
-  }
-}
-
 // ══════════════════════════════════════════════════════════
-// Generar PDF de inspección de kit de derrames
+// Generar PDF de inspección de kit de derrames (PRC-SST-001 v02)
 // ══════════════════════════════════════════════════════════
-function generarPDFInspeccion(insp: InspeccionCompleta, logoBase64: string | null): Buffer {
+function generarPDFInspeccion(insp: InspeccionCompleta): Buffer {
   const doc = new jsPDF({
     orientation: "landscape",
     unit: "mm",
     format: "letter",
+    compress: true,
   });
 
-  const pageWidth = doc.internal.pageSize.getWidth();
-  const pageHeight = doc.internal.pageSize.getHeight();
-  const margin = 12;
-  const contentWidth = pageWidth - 2 * margin;
-  let currentY = margin;
+  let y = Y_CONTENIDO;
 
-  // ═══════════════════════════════════════════════════════
-  // ENCABEZADO INSTITUCIONAL
-  // ═══════════════════════════════════════════════════════
-  const headerHeight = 22;
-  const logoWidth = 40;
-  const codigoWidth = 55;
-  const empresaWidth = contentWidth - logoWidth - codigoWidth;
+  // ── Datos de la inspección ────────────────────────────
+  y = tablaDatos(
+    doc,
+    [
+      ["Consecutivo", insp.idInspeccion],
+      ["Fecha de inspección", formatearFecha(insp.fecha)],
+      ["Inspector", insp.inspector],
+      ["Cargo", insp.cargoInspector],
+      ["Estado", insp.estado],
+      ["Elementos revisados", String(insp.detalles.length)],
+    ],
+    y
+  );
+  y += 6;
 
-  doc.setFillColor(...COLORS.HEADER_BLUE);
-  doc.rect(margin, currentY, contentWidth, headerHeight, "F");
-  doc.setDrawColor(...COLORS.BLACK);
-  doc.rect(margin, currentY, contentWidth, headerHeight, "S");
-
-  doc.setFillColor(...COLORS.WHITE);
-  doc.rect(margin, currentY, logoWidth, headerHeight, "F");
-  doc.rect(margin, currentY, logoWidth, headerHeight, "S");
-  if (logoBase64) {
-    try {
-      doc.addImage(logoBase64, "PNG", margin + 5, currentY + 3, 30, 16);
-    } catch { /* ignore */ }
-  }
-
-  const empresaX = margin + logoWidth;
-  doc.rect(empresaX, currentY, empresaWidth, headerHeight / 3, "S");
-  doc.setFontSize(9);
-  doc.setFont("helvetica", "bold");
-  doc.setTextColor(...COLORS.BLACK);
-  doc.text("SIRIUS REGENERATIVE SOLUTIONS S.A.S. ZOMAC", empresaX + empresaWidth / 2, currentY + 5, { align: "center" });
-
-  doc.rect(empresaX, currentY + headerHeight / 3, empresaWidth, headerHeight / 3, "S");
-  doc.setFontSize(8);
-  doc.setFont("helvetica", "normal");
-  doc.text("NIT: 901.377.064-8", empresaX + empresaWidth / 2, currentY + headerHeight / 3 + 4.5, { align: "center" });
-
-  doc.rect(empresaX, currentY + 2 * headerHeight / 3, empresaWidth, headerHeight / 3, "S");
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(7);
-  doc.text("FORMATO INSPECCIÓN DE KITS DE DERRAMES", empresaX + empresaWidth / 2, currentY + 2 * headerHeight / 3 + 5, { align: "center" });
-
-  const codigoX = margin + logoWidth + empresaWidth;
-  doc.rect(codigoX, currentY, codigoWidth, headerHeight / 3, "S");
-  doc.setFontSize(8);
-  doc.text("CÓDIGO: FT-SST-069", codigoX + codigoWidth / 2, currentY + 5, { align: "center" });
-
-  doc.rect(codigoX, currentY + headerHeight / 3, codigoWidth, headerHeight / 3, "S");
-  doc.setFont("helvetica", "normal");
-  doc.text("VERSIÓN: 001", codigoX + codigoWidth / 2, currentY + headerHeight / 3 + 4.5, { align: "center" });
-
-  doc.rect(codigoX, currentY + 2 * headerHeight / 3, codigoWidth, headerHeight / 3, "S");
-  doc.setFontSize(7);
-  doc.text("FECHA: 02-02-2026", codigoX + codigoWidth / 2, currentY + 2 * headerHeight / 3 + 5, { align: "center" });
-
-  currentY += headerHeight + 5;
-
-  // ═══════════════════════════════════════════════════════
-  // DATOS DE LA INSPECCIÓN
-  // ═══════════════════════════════════════════════════════
-  const rowHeight = 8;
-  const col1Width = contentWidth * 0.20;
-  const col2Width = contentWidth * 0.30;
-  const col3Width = contentWidth * 0.20;
-  const col4Width = contentWidth * 0.30;
-
-  doc.setFillColor(...COLORS.HEADER_BLUE);
-  doc.rect(margin, currentY, col1Width, rowHeight, "FD");
-  doc.setFillColor(...COLORS.WHITE);
-  doc.rect(margin + col1Width, currentY, col2Width, rowHeight, "FD");
-  doc.setFillColor(...COLORS.HEADER_BLUE);
-  doc.rect(margin + col1Width + col2Width, currentY, col3Width, rowHeight, "FD");
-  doc.setFillColor(...COLORS.WHITE);
-  doc.rect(margin + col1Width + col2Width + col3Width, currentY, col4Width, rowHeight, "FD");
-
-  doc.setFontSize(8);
-  doc.setFont("helvetica", "bold");
-  doc.text("FECHA INSPECCIÓN:", margin + 2, currentY + 5.5);
-  doc.setFont("helvetica", "normal");
-  doc.text(formatFechaLarga(insp.fecha), margin + col1Width + col2Width / 2, currentY + 5.5, { align: "center" });
-  doc.setFont("helvetica", "bold");
-  doc.text("INSPECTOR:", margin + col1Width + col2Width + 2, currentY + 5.5);
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(insp.inspector.length > 30 ? 6 : 7);
-  doc.text(insp.inspector, margin + col1Width + col2Width + col3Width + col4Width / 2, currentY + 5.5, { align: "center" });
-  currentY += rowHeight;
-
-  doc.setFontSize(8);
-  doc.setFillColor(...COLORS.HEADER_BLUE);
-  doc.rect(margin, currentY, col1Width, rowHeight, "FD");
-  doc.setFillColor(...COLORS.WHITE);
-  doc.rect(margin + col1Width, currentY, col2Width, rowHeight, "FD");
-  doc.setFillColor(...COLORS.HEADER_BLUE);
-  doc.rect(margin + col1Width + col2Width, currentY, col3Width, rowHeight, "FD");
-  doc.setFillColor(...COLORS.WHITE);
-  doc.rect(margin + col1Width + col2Width + col3Width, currentY, col4Width, rowHeight, "FD");
-
-  doc.setFont("helvetica", "bold");
-  doc.text("CARGO:", margin + 2, currentY + 5.5);
-  doc.setFont("helvetica", "normal");
-  doc.text(insp.cargoInspector || "", margin + col1Width + col2Width / 2, currentY + 5.5, { align: "center" });
-  doc.setFont("helvetica", "bold");
-  doc.text("ESTADO:", margin + col1Width + col2Width + 2, currentY + 5.5);
-  doc.setFont("helvetica", "normal");
-  doc.text(insp.estado, margin + col1Width + col2Width + col3Width + col4Width / 2, currentY + 5.5, { align: "center" });
-  currentY += rowHeight + 5;
-
-  // ═══════════════════════════════════════════════════════
-  // TABLA DE DETALLES POR KIT
-  // ═══════════════════════════════════════════════════════
+  // ── Detalle por kit ──────────────────────────────
   if (insp.detalles.length === 0) {
-    doc.setFontSize(10);
-    doc.setFont("helvetica", "italic");
-    doc.text("No se registraron elementos en esta inspección", margin + contentWidth / 2, currentY + 10, { align: "center" });
-    currentY += 20;
+    y = parrafo(doc, "No se registraron elementos en esta inspección.", y, { estilo: "italic" });
   } else {
-    // Agrupar por kit
     const detallesPorKit: Record<string, DetalleKitDer[]> = {};
     insp.detalles.forEach((det) => {
-      const kit = det.kitNombre || "Sin Kit";
+      const kit = det.kitNombre || "Sin kit";
       if (!detallesPorKit[kit]) detallesPorKit[kit] = [];
       detallesPorKit[kit].push(det);
     });
 
-    const kits = Object.keys(detallesPorKit).sort();
-
-    kits.forEach((kit) => {
+    for (const kit of Object.keys(detallesPorKit).sort()) {
       const elementos = detallesPorKit[kit];
 
-      if (currentY + 30 > pageHeight - margin) {
-        doc.addPage();
-        currentY = margin;
-      }
-
-      // Título del kit
-      doc.setFillColor(46, 125, 50);
-      doc.rect(margin, currentY, contentWidth, 7, "FD");
-      doc.setFontSize(9);
-      doc.setFont("helvetica", "bold");
-      doc.setTextColor(...COLORS.WHITE);
-      doc.text(`${kit.toUpperCase()} (${elementos.length} elementos)`, margin + contentWidth / 2, currentY + 5, { align: "center" });
-      doc.setTextColor(...COLORS.BLACK);
-      currentY += 7;
-
-      const head = [[
-        { content: "Elemento", styles: { fillColor: COLORS.HEADER_BLUE, halign: "center" as const } },
-        { content: "Estado", styles: { fillColor: COLORS.HEADER_BLUE, halign: "center" as const } },
-        { content: "Cantidad", styles: { fillColor: COLORS.HEADER_BLUE, halign: "center" as const } },
-        { content: "Vencimiento", styles: { fillColor: COLORS.HEADER_BLUE, halign: "center" as const } },
-        { content: "Observaciones", styles: { fillColor: COLORS.HEADER_BLUE, halign: "center" as const } },
-      ]];
-
-      const body = elementos.map((det) => {
-        const rowArr: (string | { content: string; styles?: object })[] = [
-          det.elementoNombre,
-        ];
-
-        const styles: Record<string, unknown> = { halign: "center" as const };
-        if (det.estadoElemento === "Bueno") styles.textColor = [0, 128, 0];
-        if (det.estadoElemento === "Malo") styles.textColor = [200, 0, 0];
-        rowArr.push({ content: det.estadoElemento || "", styles });
-
-        rowArr.push(det.cantidad || "");
-        rowArr.push(formatFechaLarga(det.fechaVencimiento));
-        rowArr.push(det.observaciones || "");
-
-        return rowArr;
-      });
+      // La franja y al menos una fila de la tabla van juntas.
+      y = asegurarEspacio(doc, y, 24);
+      y = bandaEncabezado(
+        doc,
+        `${kit.toUpperCase()} · ${elementos.length} ${elementos.length === 1 ? "elemento" : "elementos"}`,
+        y
+      );
 
       autoTable(doc, {
-        startY: currentY,
-        head,
-        body,
-        headStyles: {
-          fillColor: COLORS.HEADER_BLUE,
-          textColor: COLORS.BLACK,
-          fontStyle: "bold",
-          fontSize: 7,
+        ...opcionesTabla(doc),
+        startY: y,
+        head: [["Elemento", "Estado", "Cantidad", "Vencimiento", "Observaciones"]],
+        body: elementos.map((det) => [
+          celdaPdf(det.elementoNombre),
+          {
+            content: celdaPdf(det.estadoElemento),
+            styles: { halign: "center", ...estiloResultado(det.estadoElemento === "Malo") },
+          },
+          { content: celdaPdf(det.cantidad), styles: { halign: "center" } },
+          { content: formatearFecha(det.fechaVencimiento, "-"), styles: { halign: "center" } },
+          celdaPdf(det.observaciones),
+        ]),
+        columnStyles: {
+          0: { cellWidth: 70 },
+          1: { cellWidth: 26 },
+          2: { cellWidth: 22 },
+          3: { cellWidth: 28 },
         },
-        bodyStyles: {
-          fontSize: 7,
-          textColor: COLORS.BLACK,
-        },
-        alternateRowStyles: {
-          fillColor: COLORS.LIGHT_GRAY,
-        },
-        tableLineColor: COLORS.BLACK,
-        tableLineWidth: 0.1,
-        margin: { left: margin, right: margin },
-        theme: "grid",
       });
-
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      currentY = (doc as any).lastAutoTable.finalY + 5;
-    });
+      y = finTabla(doc) + 6;
+    }
   }
 
-  // ═══════════════════════════════════════════════════════
-  // VERIFICACIONES GENERALES DEL KIT
-  // ═══════════════════════════════════════════════════════
+  // ── Verificaciones generales del kit ──────────────────
   if (insp.verificaciones) {
-    if (currentY + 30 > pageHeight - margin) {
-      doc.addPage();
-      currentY = margin;
-    }
-
-    doc.setFillColor(...COLORS.CAT_BLUE);
-    doc.rect(margin, currentY, contentWidth, 7, "FD");
-    doc.setFontSize(9);
-    doc.setFont("helvetica", "bold");
-    doc.setTextColor(...COLORS.WHITE);
-    doc.text("VERIFICACIONES GENERALES DEL KIT", margin + contentWidth / 2, currentY + 5, { align: "center" });
-    doc.setTextColor(...COLORS.BLACK);
-    currentY += 7;
-
-    const verHead = [[
-      { content: "Criterio", styles: { fillColor: COLORS.HEADER_BLUE, halign: "center" as const } },
-      { content: "Cumple", styles: { fillColor: COLORS.HEADER_BLUE, halign: "center" as const } },
-    ]];
-
-    const verBody = [
-      ["Responsable conoce procedimiento", insp.verificaciones.conoceProcedimiento],
-      ["Almacenamiento adecuado", insp.verificaciones.almacenamientoAdecuado],
-      ["Rotulado/señalizado", insp.verificaciones.rotuladoSenalizado],
-    ].map((row) => {
-      const styles: Record<string, unknown> = { halign: "center" as const };
-      if (row[1] === "Sí") styles.textColor = [0, 128, 0];
-      if (row[1] === "No") styles.textColor = [200, 0, 0];
-      return [row[0], { content: row[1], styles }];
-    });
-
+    y = asegurarEspacio(doc, y, 30);
+    y = tituloSeccion(doc, "Verificaciones generales del kit", y);
     autoTable(doc, {
-      startY: currentY,
-      head: verHead,
-      body: verBody,
-      headStyles: {
-        fillColor: COLORS.HEADER_BLUE,
-        textColor: COLORS.BLACK,
-        fontStyle: "bold",
-        fontSize: 8,
-      },
-      bodyStyles: {
-        fontSize: 8,
-        textColor: COLORS.BLACK,
-      },
-      alternateRowStyles: {
-        fillColor: COLORS.LIGHT_GRAY,
-      },
-      tableLineColor: COLORS.BLACK,
-      tableLineWidth: 0.1,
-      margin: { left: margin, right: margin },
-      theme: "grid",
+      ...opcionesTabla(doc),
+      startY: y,
+      head: [["Criterio", "Cumple"]],
+      body: [
+        ["Responsable conoce el procedimiento", insp.verificaciones.conoceProcedimiento],
+        ["Almacenamiento adecuado", insp.verificaciones.almacenamientoAdecuado],
+        ["Rotulado / señalizado", insp.verificaciones.rotuladoSenalizado],
+      ].map(([criterio, valor]) => [
+        criterio,
+        {
+          content: celdaPdf(valor),
+          styles: { halign: "center" as const, ...estiloResultado(valor === "No") },
+        },
+      ]),
+      columnStyles: { 1: { cellWidth: 40 } },
     });
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    currentY = (doc as any).lastAutoTable.finalY + 5;
+    y = finTabla(doc) + 6;
   }
 
-  // ═══════════════════════════════════════════════════════
-  // OBSERVACIONES GENERALES
-  // ═══════════════════════════════════════════════════════
-  if (insp.observaciones) {
-    if (currentY + 20 > pageHeight - margin) {
-      doc.addPage();
-      currentY = margin;
-    }
+  // ── Observaciones generales ───────────────────────────
+  y = tituloSeccion(doc, "Observaciones generales", y);
+  y = parrafo(doc, insp.observaciones || "Sin observaciones.", y);
+  y += 4;
 
-    doc.setFillColor(...COLORS.HEADER_BLUE);
-    doc.rect(margin, currentY, contentWidth, 7, "FD");
-    doc.setFontSize(8);
-    doc.setFont("helvetica", "bold");
-    doc.setTextColor(...COLORS.BLACK);
-    doc.text("OBSERVACIONES GENERALES", margin + contentWidth / 2, currentY + 5, { align: "center" });
-    currentY += 7;
-
-    doc.setFillColor(...COLORS.WHITE);
-    doc.rect(margin, currentY, contentWidth, 12, "FD");
-    doc.setFontSize(8);
-    doc.setFont("helvetica", "normal");
-    doc.text(insp.observaciones, margin + 3, currentY + 5, { maxWidth: contentWidth - 6 });
-    currentY += 14;
+  // ── Responsables y firmas ─────────────────────────────
+  if (insp.responsables.length > 0) {
+    y = asegurarEspacio(doc, y, 50);
+    y = tituloSeccion(doc, "Responsables y firmas", y);
+    y += 2;
+    bloqueFirmas(
+      doc,
+      insp.responsables.map((r) => ({
+        rol: r.tipo || "Responsable",
+        nombre: r.nombre,
+        cargo: r.cargo,
+        fecha: r.firmado ? formatearFecha(r.fechaFirma, "") : null,
+      })),
+      y,
+      { porFila: 4 }
+    );
   }
 
-  // ═══════════════════════════════════════════════════════
-  // RESPONSABLES Y FIRMAS
-  // ═══════════════════════════════════════════════════════
-  if (currentY + 60 > pageHeight - margin) {
-    doc.addPage();
-    currentY = margin;
-  }
-
-  doc.setFillColor(...COLORS.HEADER_BLUE);
-  doc.rect(margin, currentY, contentWidth, 7, "FD");
-  doc.setFontSize(8);
-  doc.setFont("helvetica", "bold");
-  doc.setTextColor(...COLORS.BLACK);
-  doc.text("RESPONSABLES Y FIRMAS", margin + contentWidth / 2, currentY + 5, { align: "center" });
-  currentY += 7;
-
-  const firmaWidth = contentWidth / Math.max(insp.responsables.length, 1);
-  const firmaBoxHeight = 22;
-  const firmaInfoHeight = 14;
-
-  insp.responsables.forEach((resp, idx) => {
-    const x = margin + idx * firmaWidth;
-
-    doc.setDrawColor(...COLORS.BLACK);
-    doc.setFillColor(...COLORS.WHITE);
-    doc.rect(x, currentY, firmaWidth, firmaBoxHeight, "FD");
-
-    doc.setFillColor(...COLORS.HEADER_BLUE);
-    doc.rect(x, currentY + firmaBoxHeight, firmaWidth, 8, "FD");
-    doc.setFontSize(6);
-    doc.setFont("helvetica", "bold");
-    doc.setTextColor(...COLORS.BLACK);
-    doc.text(`FIRMA ${resp.tipo.toUpperCase()}`, x + firmaWidth / 2, currentY + firmaBoxHeight + 5, { align: "center" });
-
-    doc.setFillColor(...COLORS.WHITE);
-    doc.rect(x, currentY + firmaBoxHeight + 8, firmaWidth, firmaInfoHeight, "FD");
-
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(6);
-    const infoY = currentY + firmaBoxHeight + 11;
-
-    doc.text("NOMBRE:", x + 2, infoY);
-    doc.setFont("helvetica", "normal");
-    const nombreText = resp.nombre || "(Sin firmar)";
-    doc.setFontSize(nombreText.length > 25 ? 5 : 6);
-    doc.text(nombreText, x + 2, infoY + 3.5);
-
-    doc.setFontSize(6);
-    doc.setFont("helvetica", "bold");
-    doc.text("CARGO:", x + 2, infoY + 7);
-    doc.setFont("helvetica", "normal");
-    const cargoText = resp.cargo;
-    doc.setFontSize(cargoText.length > 25 ? 5 : 6);
-    doc.text(cargoText, x + 2, infoY + 10);
-  });
-
+  aplicarMembreteYPie(doc, FORMATO);
   return Buffer.from(doc.output("arraybuffer"));
 }
 
@@ -625,19 +384,9 @@ export async function POST(request: NextRequest) {
       responsables,
     };
 
-    // ── 9. Cargar logo ──────────────────────────────────
-    let logoBase64: string | null = null;
-    try {
-      const logoPath = path.join(process.cwd(), "public", "logo.png");
-      if (fs.existsSync(logoPath)) {
-        const logoBuffer = fs.readFileSync(logoPath);
-        logoBase64 = `data:image/png;base64,${logoBuffer.toString("base64")}`;
-      }
-    } catch { /* ignore */ }
-
-    // ── 10. Generar PDF ─────────────────────────────────
-    const pdfBuffer = generarPDFInspeccion(inspeccion, logoBase64);
-    const filename = `Inspeccion_KitDerrames_${inspeccion.idInspeccion}.pdf`;
+    // ── Generar PDF ─────────────────────────────────────
+    const pdfBuffer = generarPDFInspeccion(inspeccion);
+    const filename = nombreArchivo(FORMATO, "pdf", inspeccion.idInspeccion);
 
     return new NextResponse(new Uint8Array(pdfBuffer), {
       status: 200,

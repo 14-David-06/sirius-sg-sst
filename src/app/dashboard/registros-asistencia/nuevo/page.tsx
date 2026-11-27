@@ -1,5 +1,6 @@
 "use client";
 
+import { nombreDescarga } from "@/shared/utils";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
@@ -737,7 +738,7 @@ export default function NuevoRegistroPage() {
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `Asistencia_${nombreEvento.replace(/\s+/g, "_")}_${fecha}.xlsx`;
+      a.download = nombreDescarga(res, `Asistencia_${nombreEvento.replace(/\s+/g, "_")}_${fecha}.xlsx`);
       document.body.appendChild(a);
       a.click();
       window.URL.revokeObjectURL(url);

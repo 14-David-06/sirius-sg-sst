@@ -212,3 +212,28 @@ export async function normalizarFotoEvidencia(file: File): Promise<File> {
   });
 }
 
+
+// ══════════════════════════════════════════════════════════
+// Descargas de formatos
+// ══════════════════════════════════════════════════════════
+
+/**
+ * Nombre del archivo que envía el servidor en `Content-Disposition`.
+ *
+ * Los formatos del SG-SST se nombran en el servidor según el PRC-SST-001
+ * (`FT-SST-021_ASISTENCIA_V01_...`): la pantalla debe respetarlo y usar
+ * `porDefecto` solo si la cabecera no llega.
+ */
+export function nombreDescarga(res: Response, porDefecto: string): string {
+  const cabecera = res.headers.get("Content-Disposition") || "";
+  const utf8 = cabecera.match(/filename\*=UTF-8''([^;]+)/i);
+  if (utf8) {
+    try {
+      return decodeURIComponent(utf8[1].trim());
+    } catch {
+      /* cae al filename simple */
+    }
+  }
+  const simple = cabecera.match(/filename="?([^";]+)"?/i);
+  return simple?.[1]?.trim() || porDefecto;
+}

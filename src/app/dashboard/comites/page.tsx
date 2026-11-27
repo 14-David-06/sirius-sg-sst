@@ -3,13 +3,14 @@
 import { useRouter } from "next/navigation";
 import Image from "next/image";
 import { ChevronLeft, ClipboardList, ShieldAlert } from "lucide-react";
+import { FORMATOS } from "@/lib/documentos/listadoMaestro";
 
 const COMITES = [
   {
     slug: "copasst",
     nombre: "COPASST",
     desc: "Comité Paritario de Seguridad y Salud en el Trabajo",
-    formato: "FT-SST-008 v001",
+    formato: `${FORMATOS.ACTA_COPASST.codigo} · V${FORMATOS.ACTA_COPASST.version}`,
     icon: <ShieldAlert className="w-7 h-7 text-blue-400" />,
     iconBg: "bg-blue-500/20 border-blue-400/30",
     cardBg: "bg-blue-500/10 hover:bg-blue-500/20 border-blue-400/20 hover:border-blue-400/35",
@@ -20,7 +21,7 @@ const COMITES = [
     slug: "cocolab",
     nombre: "COCOLAB",
     desc: "Comité de Convivencia Laboral",
-    formato: "F-TSST-017 v001",
+    formato: `${FORMATOS.ACTA_COCOLAB.codigo} · V${FORMATOS.ACTA_COCOLAB.version}`,
     icon: <ClipboardList className="w-7 h-7 text-emerald-400" />,
     iconBg: "bg-emerald-500/20 border-emerald-400/30",
     cardBg: "bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-400/20 hover:border-emerald-400/35",

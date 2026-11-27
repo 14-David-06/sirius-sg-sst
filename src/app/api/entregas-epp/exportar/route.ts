@@ -1,7 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
-import fs from "fs";
-import path from "path";
 import ExcelJS from "exceljs";
 import sharp from "sharp";
 import {
@@ -20,6 +18,23 @@ import {
   getAirtableHeaders,
 } from "@/infrastructure/config/airtable";
 import { requireAuth } from "@/lib/authMiddleware";
+import { ARGB, SIN_DATO, formatearFecha } from "@/lib/documentos/estandar";
+import { FORMATOS, nombreArchivo } from "@/lib/documentos/listadoMaestro";
+import {
+  BORDE,
+  EMU_POR_PX,
+  FUENTE,
+  PIE_IMPRESION,
+  aplicarMembrete,
+  bandaEncabezado,
+  estiloCelda,
+  estiloEtiqueta,
+  estiloValor,
+  filaEncabezado,
+  tituloSeccion,
+  valorCelda,
+  type ZonasMembrete,
+} from "@/lib/documentos/excel";
 
 // ══════════════════════════════════════════════════════════
 // Tipos
@@ -337,55 +352,7 @@ function convertSignatureToBlackTransparent(base64Data: string): string {
   }
 }
 
-// ══════════════════════════════════════════════════════════
-// Paleta corporativa sobria — reemplaza el azul intenso del
-// manual de marca por un azul pizarra apto para documentos
-// impresos (formatos legales del SG-SST).
-// ══════════════════════════════════════════════════════════
-const BRAND = {
-  AZUL_BARRANCA: "1F3D5C",   // Azul pizarra — membrete y encabezado de tabla
-  AZUL_CIELO: "4A7A96",      // Azul medio — banda de evidencias
-  SUTILEZA: "DCE6EE",        // Fondo claro azul — franja del acta
-  COTILEDON: "F5F8FA",       // Banda suave — filas alternas
-  IMPERIAL: "2E3A46",        // Gris grafito — texto de cuerpo
-  VERDE_ALEGRIA: "7C9A72",   // Verde salvia — línea de cierre
-  WHITE: "FFFFFF",
-  LIGHT_GRAY: "FAFBFC",
-  BORDER: "E2E8F0",          // Borde gris muy suave
-  BORDER_MEDIUM: "CBD5E1",   // Borde gris medio
-  BORDER_STRONG: "94A3B8",   // Borde gris fuerte para separación
-};
-
 const TOTAL_COLS = 5; // EPP, CANTIDAD, REFERENCIA, FECHA, FIRMA
-
-const brandBorder: Partial<ExcelJS.Border> = {
-  style: "thin",
-  color: { argb: `FF${BRAND.BORDER}` },
-};
-
-const mediumBorder: Partial<ExcelJS.Border> = {
-  style: "thin",
-  color: { argb: `FF${BRAND.BORDER_MEDIUM}` },
-};
-
-const strongBorder: Partial<ExcelJS.Border> = {
-  style: "medium",
-  color: { argb: `FF${BRAND.BORDER_STRONG}` },
-};
-
-const allBorders: Partial<ExcelJS.Borders> = {
-  top: brandBorder,
-  left: brandBorder,
-  bottom: brandBorder,
-  right: brandBorder,
-};
-
-const tableBorders: Partial<ExcelJS.Borders> = {
-  top: mediumBorder,
-  left: mediumBorder,
-  bottom: mediumBorder,
-  right: mediumBorder,
-};
 
 // ══════════════════════════════════════════════════════════
 // Helper: Descarga una evidencia y devuelve sus dimensiones
@@ -691,16 +658,18 @@ export async function GET(req: NextRequest) {
       );
     }
 
+    const FORMATO = tipo === "dotacion" ? FORMATOS.ENTREGA_DOTACION : FORMATOS.ENTREGA_EPP;
+
     const workbook = new ExcelJS.Workbook();
     workbook.creator = "Sirius SG-SST";
     workbook.created = new Date();
 
-    const codigoFormato = tipo === "dotacion" ? "FT-SST-023" : "FT-SST-029";
     const sheetName = tipo === "dotacion" ? "Entregas Dotación" : "Entregas EPP";
     const ws = workbook.addWorksheet(sheetName, {
       properties: { defaultColWidth: 16 },
       // A4 vertical, un acta por página. fitToHeight 0 deja que los saltos
-      // de página manuales manden sobre el alto.
+      // de página manuales manden sobre el alto. ESCALA_IMPRESION se midió con
+      // estos márgenes: si cambian, hay que volver a medirla.
       pageSetup: {
         paperSize: 9, // A4
         orientation: "portrait",
@@ -717,9 +686,8 @@ export async function GET(req: NextRequest) {
           footer: 0.2,
         },
       },
-      headerFooter: {
-        oddFooter: `&C&"Segoe UI"&8Página &P de &N&R&"Segoe UI"&8${codigoFormato}`,
-      },
+      // Pie de la plantilla V02: numeración y leyenda de documento controlado
+      headerFooter: { oddFooter: PIE_IMPRESION, evenFooter: PIE_IMPRESION },
       views: [{ showGridLines: false }],
     });
 
@@ -732,18 +700,19 @@ export async function GET(req: NextRequest) {
       { width: 38 }, // E - FIRMA
     ];
 
+    // Membrete: logo en A, título en B:C, código/versión/fecha en D:E
+    const ZONAS_MEMBRETE: ZonasMembrete = { logo: [1, 1], titulo: [2, 3], datos: [4, 5] };
+
     // Ancho en píxeles de cada columna (ExcelJS ancla las imágenes por
     // fracción de columna, así que se necesita para centrarlas).
     const anchoPx = (unidades: number) => Math.round(unidades * 7 + 5);
     const COLS_PX = [30, 11, 20, 15, 38].map(anchoPx);
-    const COL_A_PX = COLS_PX[0];
     const COL_E_PX = COLS_PX[4];
     const TOTAL_PX = COLS_PX.reduce((t, w) => t + w, 0);
 
     // ExcelJS calcula la fracción de columna con una unidad propia que no
     // corresponde a píxeles reales, así que las imágenes se anclan con
     // desplazamientos nativos en EMU (1 px = 9525 EMU), que es lo que lee Excel.
-    const EMU_POR_PX = 9525;
 
     /**
      * Traduce un desplazamiento absoluto en píxeles (desde el borde izquierdo
@@ -761,9 +730,45 @@ export async function GET(req: NextRequest) {
     };
 
     let currentRow = 1;
+
+    const FONDO_FILA_PAR: ExcelJS.Fill = {
+      type: "pattern",
+      pattern: "solid",
+      fgColor: { argb: ARGB.AZUL_FILA_PAR },
+    };
+    const FONDO_BLANCO: ExcelJS.Fill = {
+      type: "pattern",
+      pattern: "solid",
+      fgColor: { argb: ARGB.BLANCO },
+    };
+
+    /** Fila de texto a todo lo ancho del acta (textos de ley). */
+    const filaTexto = (
+      texto: string,
+      alto: number,
+      opts: { tamano?: number; negrita?: boolean; subrayado?: boolean; fondo?: ExcelJS.Fill; sangria?: number } = {}
+    ) => {
+      ws.mergeCells(currentRow, 1, currentRow, TOTAL_COLS);
+      const cell = ws.getCell(currentRow, 1);
+      cell.value = texto;
+      cell.font = {
+        name: FUENTE,
+        size: opts.tamano ?? 9,
+        bold: opts.negrita,
+        underline: opts.subrayado,
+        color: { argb: ARGB.NAVY },
+      };
+      cell.alignment = { vertical: "middle", wrapText: true, indent: opts.sangria ?? 1 };
+      for (let c = 1; c <= TOTAL_COLS; c++) {
+        const mc = ws.getCell(currentRow, c);
+        mc.border = BORDE;
+        if (opts.fondo) mc.fill = opts.fondo;
+      }
+      ws.getRow(currentRow).height = alto;
+      currentRow++;
+    };
+
     const SIGNATURE_ROW_HEIGHT = 70;
-    const HEADER_ROW_HEIGHT = 40; // membrete (logo + razón social)
-    const SUBHEADER_ROW_HEIGHT = 22; // NIT + código del formato
     // Filas donde arranca cada acta — se usan para los saltos de página
     const iniciosDeActa: number[] = [];
 
@@ -772,7 +777,7 @@ export async function GET(req: NextRequest) {
     // archivo con Excel: las 5 columnas entran al ~96 %.
     const ESCALA_IMPRESION = 0.96;
     const ALTO_UTIL_A4 = Math.floor((842 - 20 - 24) / ESCALA_IMPRESION) - 20;
-    const ALTO_CIERRE_ACTA = 24 + 6 + 8; // motivo + línea de acento + respiro
+    const ALTO_CIERRE_ACTA = 24 + 8; // motivo + respiro
     const ALTO_MAX_GALERIA = 240;
 
     const sumarAltoDeFilas = (desde: number, hasta: number): number => {
@@ -781,180 +786,28 @@ export async function GET(req: NextRequest) {
       return total;
     };
 
-    // ── Load Sirius logo ────────────────────────────────
-    let logoImageId: number | null = null;
-    try {
-      const logoPath = path.join(process.cwd(), "public", "logo.png");
-      const logoBuffer = fs.readFileSync(logoPath);
-      const logoBase64 = logoBuffer.toString("base64");
-      logoImageId = workbook.addImage({
-        base64: logoBase64,
-        extension: "png",
-      });
-    } catch (err) {
-      console.error("Could not load Sirius logo:", err);
-    }
-
     for (const [, group] of empleadoGroups) {
       const inicioActa = currentRow;
       iniciosDeActa.push(inicioActa);
 
       // ═══════════════════════════════════════════════════
-      // HEADER SECTION — membrete azul pizarra con logo Sirius
+      // MEMBRETE PRC-SST-001 — uno por acta, porque cada acta es una hoja
       // ═══════════════════════════════════════════════════
+      currentRow = aplicarMembrete(workbook, ws, FORMATO, ZONAS_MEMBRETE, { fila: currentRow });
 
-      // Row 1: Logo + Company name bar
-      ws.mergeCells(currentRow, 1, currentRow + 1, 1); // Logo ocupa 2 filas en col A
-      ws.mergeCells(currentRow, 2, currentRow, TOTAL_COLS);
-
-      // Logo cell background
-      const logoCell = ws.getCell(currentRow, 1);
-      logoCell.fill = {
-        type: "pattern",
-        pattern: "solid",
-        fgColor: { argb: `FF${BRAND.AZUL_BARRANCA}` },
-      };
-      logoCell.border = allBorders;
-      logoCell.alignment = { horizontal: "center", vertical: "middle" };
-
-      // Logo centrado dentro de la celda fusionada A(fila)–A(fila+1).
-      // El ancla de ExcelJS es (columna + fracción de su ancho), así que el
-      // centrado se calcula contra el ancho real de la columna A.
-      if (logoImageId !== null) {
-        const LOGO_WIDTH = 139; // 104 pt
-        const LOGO_HEIGHT = 69; // 52 pt
-        // El bloque del logo son las dos filas del membrete
-        const bloquePx = (HEADER_ROW_HEIGHT + SUBHEADER_ROW_HEIGHT) * (4 / 3);
-
-        const margenX = Math.max(0, (COL_A_PX - LOGO_WIDTH) / 2);
-        const margenY = Math.max(0, (bloquePx - LOGO_HEIGHT) / 2);
-
-        ws.addImage(logoImageId, {
-          tl: {
-            nativeCol: 0,
-            nativeColOff: Math.round(margenX * EMU_POR_PX),
-            nativeRow: currentRow - 1,
-            nativeRowOff: Math.round(margenY * EMU_POR_PX),
-          } as unknown as ExcelJS.Anchor,
-
-          ext: { width: LOGO_WIDTH, height: LOGO_HEIGHT },
-          editAs: "oneCell", // Mantiene tamaño fijo al redimensionar celda
-        });
-      }
-
-      const companyCell = ws.getCell(currentRow, 2);
-      companyCell.value = "SIRIUS REGENERATIVE SOLUTIONS S.A.S. ZOMAC";
-      companyCell.font = {
-        name: "Segoe UI",
-        size: 14,
-        bold: true,
-        color: { argb: `FF${BRAND.WHITE}` },
-      };
-      companyCell.alignment = { horizontal: "center", vertical: "middle" };
-      companyCell.fill = {
-        type: "pattern",
-        pattern: "solid",
-        fgColor: { argb: `FF${BRAND.AZUL_BARRANCA}` },
-      };
-      companyCell.border = { top: strongBorder, left: brandBorder, bottom: brandBorder, right: strongBorder };
-      // Apply fill to all merged cells in top row
-      for (let c = 3; c <= TOTAL_COLS; c++) {
-        const mc = ws.getCell(currentRow, c);
-        mc.fill = {
-          type: "pattern",
-          pattern: "solid",
-          fgColor: { argb: `FF${BRAND.AZUL_BARRANCA}` },
-        };
-        mc.border = allBorders;
-      }
-      ws.getRow(currentRow).height = HEADER_ROW_HEIGHT;
-      currentRow++;
-
-      // Row 2: NIT + CÓDIGO del formato
+      // Trabajador y documento
+      const etiquetaNombre = ws.getCell(currentRow, 1);
+      etiquetaNombre.value = "TRABAJADOR";
+      estiloEtiqueta(etiquetaNombre);
       ws.mergeCells(currentRow, 2, currentRow, 3);
-      // Logo cell row 2 (already merged with row 1 col A)
-      const logoCellR2 = ws.getCell(currentRow, 1);
-      logoCellR2.fill = {
-        type: "pattern",
-        pattern: "solid",
-        fgColor: { argb: `FF${BRAND.AZUL_BARRANCA}` },
-      };
-      logoCellR2.border = allBorders;
-
-      const nitCell = ws.getCell(currentRow, 2);
-      nitCell.value = "NIT: 901.377.064-8";
-      nitCell.font = { name: "Segoe UI", size: 9, bold: false, color: { argb: `FF${BRAND.AZUL_BARRANCA}` } };
-      nitCell.alignment = { horizontal: "center", vertical: "middle" };
-      nitCell.fill = {
-        type: "pattern",
-        pattern: "solid",
-        fgColor: { argb: `FF${BRAND.WHITE}` },
-      };
-      nitCell.border = { top: brandBorder, left: brandBorder, bottom: strongBorder, right: brandBorder };
-      // Cell 3 is merged with 2
-      ws.getCell(currentRow, 3).border = allBorders;
-
-      ws.mergeCells(currentRow, 4, currentRow, TOTAL_COLS);
-      const codeCell = ws.getCell(currentRow, 4);
-      codeCell.value = `CÓDIGO: ${codigoFormato}`;
-      codeCell.font = { name: "Segoe UI", size: 9, bold: true, color: { argb: `FF${BRAND.AZUL_BARRANCA}` } };
-      codeCell.alignment = { horizontal: "center", vertical: "middle" };
-      codeCell.fill = {
-        type: "pattern",
-        pattern: "solid",
-        fgColor: { argb: `FF${BRAND.WHITE}` },
-      };
-      codeCell.border = { top: brandBorder, left: brandBorder, bottom: strongBorder, right: strongBorder };
-      ws.getCell(currentRow, 5).border = { top: brandBorder, left: brandBorder, bottom: strongBorder, right: strongBorder };
-      ws.getRow(currentRow).height = SUBHEADER_ROW_HEIGHT;
-      currentRow++;
-
-      // Row 3: Title bar
-      ws.mergeCells(currentRow, 1, currentRow, TOTAL_COLS);
-      const titleCell = ws.getCell(currentRow, 1);
-      titleCell.value = tipo === "dotacion"
-        ? "FORMATO DE ENTREGA DE DOTACIÓN"
-        : "FORMATO DE ENTREGA DE ELEMENTOS DE PROTECCIÓN PERSONAL";
-      titleCell.font = {
-        name: "Segoe UI",
-        size: 13,
-        bold: true,
-        color: { argb: `FF${BRAND.WHITE}` },
-      };
-      titleCell.alignment = { horizontal: "center", vertical: "middle" };
-      titleCell.fill = {
-        type: "pattern",
-        pattern: "solid",
-        fgColor: { argb: `FF${BRAND.AZUL_BARRANCA}` },
-      };
-      titleCell.border = { top: strongBorder, left: strongBorder, bottom: strongBorder, right: strongBorder };
-      ws.getRow(currentRow).height = 28;
-      currentRow++;
-
-      // Row 4: Employee info (diseño mejorado con gradiente visual)
-      ws.mergeCells(currentRow, 1, currentRow, 3);
-      const nameCell = ws.getCell(currentRow, 1);
-      nameCell.value = `TRABAJADOR:  ${group.nombre}`;
-      nameCell.font = { name: "Segoe UI", size: 10, bold: true, color: { argb: `FF${BRAND.AZUL_BARRANCA}` } };
-      nameCell.alignment = { vertical: "middle", indent: 1 };
-      nameCell.fill = {
-        type: "pattern",
-        pattern: "solid",
-        fgColor: { argb: `FF${BRAND.COTILEDON}` },
-      };
-      nameCell.border = tableBorders;
-
-      ws.mergeCells(currentRow, 4, currentRow, TOTAL_COLS);
-      const docCell = ws.getCell(currentRow, 4);
-      docCell.value = `C.C:  ${group.documento}`;
-      docCell.font = { name: "Segoe UI", size: 10, bold: true, color: { argb: `FF${BRAND.AZUL_BARRANCA}` } };
-      docCell.alignment = { vertical: "middle", indent: 1 };
-      docCell.fill = {
-        type: "pattern",
-        pattern: "solid",
-        fgColor: { argb: `FF${BRAND.COTILEDON}` },
-      };
-      docCell.border = tableBorders;
+      ws.getCell(currentRow, 2).value = valorCelda(group.nombre);
+      estiloValor(ws.getCell(currentRow, 2));
+      estiloValor(ws.getCell(currentRow, 3));
+      const etiquetaDoc = ws.getCell(currentRow, 4);
+      etiquetaDoc.value = "C.C.";
+      estiloEtiqueta(etiquetaDoc);
+      ws.getCell(currentRow, 5).value = valorCelda(group.documento);
+      estiloValor(ws.getCell(currentRow, 5));
       ws.getRow(currentRow).height = 24;
       currentRow++;
 
@@ -962,54 +815,31 @@ export async function GET(req: NextRequest) {
       // DOTACIÓN: Textos normativos (antes de la tabla)
       // ═══════════════════════════════════════════════════
       if (tipo === "dotacion") {
-        // Subtítulo ACTA con diseño destacado
-        ws.mergeCells(currentRow, 1, currentRow, TOTAL_COLS);
-        const actaCell = ws.getCell(currentRow, 1);
-        actaCell.value = "ACTA DE ENTREGA DE DOTACIÓN";
-        actaCell.font = { name: "Segoe UI", size: 12, bold: true, color: { argb: `FF${BRAND.AZUL_BARRANCA}` } };
-        actaCell.alignment = { horizontal: "center", vertical: "middle" };
-        actaCell.fill = {
-          type: "pattern",
-          pattern: "solid",
-          fgColor: { argb: `FF${BRAND.SUTILEZA}` },
-        };
-        actaCell.border = tableBorders;
+        tituloSeccion(ws, currentRow, 1, TOTAL_COLS, "ACTA DE ENTREGA DE DOTACIÓN");
+        ws.getCell(currentRow, 1).alignment = { vertical: "bottom", horizontal: "center" };
         ws.getRow(currentRow).height = 28;
         currentRow++;
 
         // Referencia con fecha de corte
-        const fechaCorte = group.rows[0]?.fechaEntrega
-          ? new Date(group.rows[0].fechaEntrega + "T12:00:00").toLocaleDateString("es-CO", {
-              timeZone: "America/Bogota",
-              day: "numeric",
-              month: "long",
-              year: "numeric",
-            })
-          : "";
-        ws.mergeCells(currentRow, 1, currentRow, TOTAL_COLS);
-        const refDotCell = ws.getCell(currentRow, 1);
-        refDotCell.value = fechaCorte
-          ? `Ref. Entrega de Dotación con Corte ${fechaCorte}.`
-          : "Ref. Entrega de Dotación.";
-        refDotCell.font = { name: "Segoe UI", size: 10, bold: true, underline: true, color: { argb: `FF${BRAND.IMPERIAL}` } };
-        refDotCell.alignment = { vertical: "middle", indent: 1 };
-        refDotCell.border = tableBorders;
-        ws.getRow(currentRow).height = 20;
-        currentRow++;
+        const fechaCorte = formatearFecha(group.rows[0]?.fechaEntrega, "");
+        filaTexto(
+          fechaCorte
+            ? `Ref. Entrega de Dotación con Corte ${fechaCorte}.`
+            : "Ref. Entrega de Dotación.",
+          20,
+          { tamano: 10, negrita: true, subrayado: true }
+        );
 
         // Texto introductorio
-        ws.mergeCells(currentRow, 1, currentRow, TOTAL_COLS);
-        const introCell = ws.getCell(currentRow, 1);
-        introCell.value = "Por medio de la presente se hace entrega de los siguientes Elementos de Dotación Personal.";
-        introCell.font = { name: "Segoe UI", size: 10, color: { argb: `FF${BRAND.IMPERIAL}` } };
-        introCell.alignment = { vertical: "middle", wrapText: true, indent: 1 };
-        introCell.border = tableBorders;
-        ws.getRow(currentRow).height = 22;
-        currentRow++;
+        filaTexto(
+          "Por medio de la presente se hace entrega de los siguientes Elementos de Dotación Personal.",
+          22,
+          { tamano: 10 }
+        );
       }
 
       // ═══════════════════════════════════════════════════
-      // COLUMN HEADERS — Azul Barranca con diseño moderno
+      // ENCABEZADO DE LA TABLA — blanco sobre Azul Sirius
       // ═══════════════════════════════════════════════════
       const colHeaders = [
         tipo === "dotacion" ? "DOTACIÓN ENTREGADA" : "EPP ENTREGADO",
@@ -1019,85 +849,45 @@ export async function GET(req: NextRequest) {
         "FIRMA DEL TRABAJADOR",
       ];
       colHeaders.forEach((header, idx) => {
-        const cell = ws.getCell(currentRow, idx + 1);
-        cell.value = header;
-        cell.font = { name: "Segoe UI", size: 10, bold: true, color: { argb: `FF${BRAND.WHITE}` } };
-        cell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
-        cell.fill = {
-          type: "pattern",
-          pattern: "solid",
-          fgColor: { argb: `FF${BRAND.AZUL_BARRANCA}` },
-        };
-        cell.border = { top: strongBorder, left: mediumBorder, bottom: strongBorder, right: mediumBorder };
+        ws.getCell(currentRow, idx + 1).value = header;
       });
-      ws.getRow(currentRow).height = 30;
+      filaEncabezado(ws, currentRow, 1, TOTAL_COLS, { alto: 30 });
       currentRow++;
 
       // ═══════════════════════════════════════════════════
-      // DATA ROWS — diseño limpio con bordes sutiles
+      // FILAS — Navy sobre blanco / #F0F4F9 alternos
       // ═══════════════════════════════════════════════════
       let rowIndex = 0;
       for (const row of group.rows) {
         const dataRow = currentRow;
-        const isEven = rowIndex % 2 === 0;
-        const rowBg = isEven ? BRAND.WHITE : BRAND.COTILEDON;
 
         // Altura: grande para firma, normal para sin firma
         ws.getRow(dataRow).height = row.signatureDataUrl ? SIGNATURE_ROW_HEIGHT : 28;
 
         // A: EPP name
         const eppCell = ws.getCell(dataRow, 1);
-        eppCell.value = row.eppNombre;
-        eppCell.font = { name: "Segoe UI", size: 10, color: { argb: `FF${BRAND.IMPERIAL}` } };
-        eppCell.alignment = { vertical: "middle", wrapText: true, indent: 1 };
-        eppCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${rowBg}` } };
-        eppCell.border = tableBorders;
+        eppCell.value = valorCelda(row.eppNombre);
+        estiloCelda(eppCell, rowIndex);
+        eppCell.alignment = { ...eppCell.alignment, indent: 1 };
 
         // B: Cantidad
         const cantCell = ws.getCell(dataRow, 2);
         cantCell.value = row.cantidad;
-        cantCell.font = { name: "Segoe UI", size: 11, bold: true, color: { argb: `FF${BRAND.AZUL_BARRANCA}` } };
-        cantCell.alignment = { horizontal: "center", vertical: "middle" };
-        cantCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${rowBg}` } };
-        cantCell.border = tableBorders;
+        estiloCelda(cantCell, rowIndex, { negrita: true, horizontal: "center", tamano: 11 });
 
         // C: Referencia
         const refCell = ws.getCell(dataRow, 3);
-        refCell.value = row.referencia;
-        refCell.font = { name: "Segoe UI", size: 9, color: { argb: `FF${BRAND.IMPERIAL}` } };
-        refCell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
-        refCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${rowBg}` } };
-        refCell.border = tableBorders;
+        refCell.value = valorCelda(row.referencia);
+        estiloCelda(refCell, rowIndex, { horizontal: "center", tamano: 9 });
 
-        // D: Fecha
+        // D: Fecha (DD/MM/AAAA)
         const fechaCell = ws.getCell(dataRow, 4);
-        if (row.fechaEntrega) {
-          try {
-            // Añadir mediodía para evitar desfase UTC, usar timezone Colombia
-            const dateStr = row.fechaEntrega.includes("T") ? row.fechaEntrega : row.fechaEntrega + "T12:00:00";
-            const date = new Date(dateStr);
-            fechaCell.value = date.toLocaleDateString("es-CO", {
-              timeZone: "America/Bogota",
-              day: "2-digit",
-              month: "short",
-              year: "numeric",
-            });
-          } catch {
-            fechaCell.value = row.fechaEntrega;
-          }
-        } else {
-          fechaCell.value = "—";
-        }
-        fechaCell.font = { name: "Segoe UI", size: 10, color: { argb: `FF${BRAND.IMPERIAL}` } };
-        fechaCell.alignment = { horizontal: "center", vertical: "middle" };
-        fechaCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${rowBg}` } };
-        fechaCell.border = tableBorders;
+        fechaCell.value = formatearFecha(row.fechaEntrega);
+        estiloCelda(fechaCell, rowIndex, { horizontal: "center" });
 
         // E: Firma — imagen PNG transparente en TODAS las filas
         const firmaCell = ws.getCell(dataRow, 5);
-        firmaCell.border = tableBorders;
-        firmaCell.alignment = { horizontal: "center", vertical: "middle" };
-        firmaCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${rowBg}` } };
+        estiloCelda(firmaCell, rowIndex, { horizontal: "center" });
 
         if (row.signatureDataUrl) {
           try {
@@ -1138,11 +928,13 @@ export async function GET(req: NextRequest) {
         } else if (row.estado === "Pendiente") {
           firmaCell.value = "Pendiente";
           firmaCell.font = {
-            name: "Segoe UI",
+            name: FUENTE,
             size: 9,
-            color: { argb: `FF94A3B8` },
             italic: true,
+            color: { argb: ARGB.GRIS_AUXILIAR },
           };
+        } else {
+          firmaCell.value = SIN_DATO;
         }
 
         currentRow++;
@@ -1157,59 +949,32 @@ export async function GET(req: NextRequest) {
         ws.getRow(currentRow).height = 6;
         currentRow++;
 
-        // Texto de certificación con fondo destacado
-        ws.mergeCells(currentRow, 1, currentRow, TOTAL_COLS);
-        const certCell = ws.getCell(currentRow, 1);
-        certCell.value = "Certifico que recibo a satisfacción los elementos de dotación Personal nombrados anteriormente en buen estado, y haber sido informado de los trabajos y zonas en los que deberá utilizar dicha dotación, así como haber recibido instrucciones para su correcto uso y aceptando los siguientes compromisos.";
-        certCell.font = { name: "Segoe UI", size: 9, color: { argb: `FF${BRAND.IMPERIAL}` } };
-        certCell.alignment = { vertical: "middle", wrapText: true, indent: 1 };
-        certCell.fill = {
-          type: "pattern",
-          pattern: "solid",
-          fgColor: { argb: `FF${BRAND.COTILEDON}` },
-        };
-        certCell.border = tableBorders;
-        ws.getRow(currentRow).height = 44;
-        currentRow++;
-
-        // Compromiso a)
-        ws.mergeCells(currentRow, 1, currentRow, TOTAL_COLS);
-        const compACell = ws.getCell(currentRow, 1);
-        compACell.value = "a) Mantenerlos en buen estado y hacer buen uso de ellos, durante el tiempo de vida útil.";
-        compACell.font = { name: "Segoe UI", size: 9, color: { argb: `FF${BRAND.IMPERIAL}` } };
-        compACell.alignment = { vertical: "middle", wrapText: true, indent: 2 };
-        compACell.border = tableBorders;
-        ws.getRow(currentRow).height = 22;
-        currentRow++;
-
-        // Compromiso b)
-        ws.mergeCells(currentRow, 1, currentRow, TOTAL_COLS);
-        const compBCell = ws.getCell(currentRow, 1);
-        compBCell.value = "b) Utilizar esta dotación durante la jornada de trabajo en las áreas cuya obligatoriedad de uso se encuentra establecido.";
-        compBCell.font = { name: "Segoe UI", size: 9, color: { argb: `FF${BRAND.IMPERIAL}` } };
-        compBCell.alignment = { vertical: "middle", wrapText: true, indent: 2 };
-        compBCell.border = tableBorders;
-        ws.getRow(currentRow).height = 22;
-        currentRow++;
+        filaTexto(
+          "Certifico que recibo a satisfacción los elementos de dotación Personal nombrados anteriormente en buen estado, y haber sido informado de los trabajos y zonas en los que deberá utilizar dicha dotación, así como haber recibido instrucciones para su correcto uso y aceptando los siguientes compromisos.",
+          44,
+          { fondo: FONDO_FILA_PAR }
+        );
+        filaTexto(
+          "a) Mantenerlos en buen estado y hacer buen uso de ellos, durante el tiempo de vida útil.",
+          22,
+          { sangria: 2 }
+        );
+        filaTexto(
+          "b) Utilizar esta dotación durante la jornada de trabajo en las áreas cuya obligatoriedad de uso se encuentra establecido.",
+          22,
+          { sangria: 2 }
+        );
 
         // Espacio antes de nota legal
         ws.getRow(currentRow).height = 6;
         currentRow++;
 
-        // Nota legal — Ley 11/84 Art. 230 con diseño destacado
-        ws.mergeCells(currentRow, 1, currentRow, TOTAL_COLS);
-        const legalCell = ws.getCell(currentRow, 1);
-        legalCell.value = "De acuerdo a lo estipulado en la ley 11/84. Art. 230 establece el deber de todo empleador de suministrar cada cuatro meses, en forma gratuita una dotación (un par de zapatos y un vestido de labor) cuando tenga a su cargo uno o más trabajadores permanentes, cuya remuneración mensual sea hasta dos veces el salario mínimo más alto vigente, y que haya cumplido más de tres meses al servicio de este.";
-        legalCell.font = { name: "Segoe UI", size: 8, bold: true, color: { argb: `FF${BRAND.IMPERIAL}` } };
-        legalCell.alignment = { vertical: "middle", wrapText: true, indent: 1 };
-        legalCell.fill = {
-          type: "pattern",
-          pattern: "solid",
-          fgColor: { argb: `FF${BRAND.SUTILEZA}` },
-        };
-        legalCell.border = tableBorders;
-        ws.getRow(currentRow).height = 42;
-        currentRow++;
+        // Nota legal — Ley 11/84 Art. 230
+        filaTexto(
+          "De acuerdo a lo estipulado en la ley 11/84. Art. 230 establece el deber de todo empleador de suministrar cada cuatro meses, en forma gratuita una dotación (un par de zapatos y un vestido de labor) cuando tenga a su cargo uno o más trabajadores permanentes, cuya remuneración mensual sea hasta dos veces el salario mínimo más alto vigente, y que haya cumplido más de tres meses al servicio de este.",
+          42,
+          { tamano: 8, negrita: true, fondo: FONDO_FILA_PAR }
+        );
       }
 
       // ═══════════════════════════════════════════════════
@@ -1217,6 +982,8 @@ export async function GET(req: NextRequest) {
       // ═══════════════════════════════════════════════════
       // La galería toma el alto que quede libre en la hoja: así el acta
       // completa cabe en su página y las fotos se ven lo más grandes posible.
+      // `altoUsado` ya incluye el membrete (3 filas de 18 pt + 8 pt de aire);
+      // los 22 pt restados son la banda de la galería.
       const altoUsado = sumarAltoDeFilas(inicioActa, currentRow - 1);
       const altoGaleria = Math.min(
         ALTO_MAX_GALERIA,
@@ -1227,24 +994,25 @@ export async function GET(req: NextRequest) {
         const FOTO_ROW_HEIGHT = altoGaleria;
         const FOTO_ALTO_PX = Math.round((FOTO_ROW_HEIGHT - 20) * (4 / 3));
 
-        // Fila de etiqueta (fusionada) con diseño destacado
-        ws.mergeCells(currentRow, 1, currentRow, TOTAL_COLS);
-        const fotoLabelCell = ws.getCell(currentRow, 1);
-        fotoLabelCell.value = `Evidencias Fotográficas (${Math.min(group.fotoUrls.length, 3)})`;
-        fotoLabelCell.font = { name: "Segoe UI", size: 10, bold: true, color: { argb: `FF${BRAND.WHITE}` } };
-        fotoLabelCell.alignment = { vertical: "middle", horizontal: "center" };
-        fotoLabelCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${BRAND.AZUL_CIELO}` } };
-        fotoLabelCell.border = { top: strongBorder, left: strongBorder, bottom: mediumBorder, right: strongBorder };
-        ws.getRow(currentRow).height = 22;
+        bandaEncabezado(
+          ws,
+          currentRow,
+          1,
+          TOTAL_COLS,
+          `Evidencias fotográficas (${Math.min(group.fotoUrls.length, 3)})`,
+          { alto: 22 }
+        );
         currentRow++;
 
         // Fila con las fotos — fusionar todas las columnas para aprovechar el ancho completo
         const fotoDataRow = currentRow;
         ws.mergeCells(fotoDataRow, 1, fotoDataRow, TOTAL_COLS);
         ws.getRow(fotoDataRow).height = FOTO_ROW_HEIGHT;
-        const fotoCellBase = ws.getCell(fotoDataRow, 1);
-        fotoCellBase.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${BRAND.LIGHT_GRAY}` } };
-        fotoCellBase.border = { top: mediumBorder, left: strongBorder, bottom: strongBorder, right: strongBorder };
+        for (let c = 1; c <= TOTAL_COLS; c++) {
+          const mc = ws.getCell(fotoDataRow, c);
+          mc.fill = FONDO_BLANCO;
+          mc.border = BORDE;
+        }
 
         // Máximo 3 evidencias, a la misma altura y sin deformar
         const evidencias = (
@@ -1284,33 +1052,16 @@ export async function GET(req: NextRequest) {
       }
 
       // ═══════════════════════════════════════════════════
-      // FOOTER — motivo con diseño moderno
+      // CIERRE — motivo de entrega
       // ═══════════════════════════════════════════════════
-      ws.mergeCells(currentRow, 1, currentRow, TOTAL_COLS);
-      const footerCell = ws.getCell(currentRow, 1);
       const motivos = [...new Set(group.rows.map((r) => r.motivo).filter(Boolean))];
-      footerCell.value = `Motivo de entrega: ${motivos.join(", ") || "—"}`;
-      footerCell.font = { name: "Segoe UI", size: 9, italic: false, color: { argb: `FF${BRAND.AZUL_BARRANCA}` } };
-      footerCell.alignment = { vertical: "middle", indent: 1 };
-      footerCell.fill = {
-        type: "pattern",
-        pattern: "solid",
-        fgColor: { argb: `FF${BRAND.COTILEDON}` },
-      };
-      footerCell.border = { top: strongBorder, left: strongBorder, bottom: brandBorder, right: strongBorder };
+      const etiquetaMotivo = ws.getCell(currentRow, 1);
+      etiquetaMotivo.value = "MOTIVO DE ENTREGA";
+      estiloEtiqueta(etiquetaMotivo, { tamano: 9 });
+      ws.mergeCells(currentRow, 2, currentRow, TOTAL_COLS);
+      ws.getCell(currentRow, 2).value = valorCelda(motivos.join(", "));
+      for (let c = 2; c <= TOTAL_COLS; c++) estiloValor(ws.getCell(currentRow, c), { tamano: 9 });
       ws.getRow(currentRow).height = 24;
-      currentRow++;
-
-      // Bottom accent line (Verde Alegria — acento de marca)
-      ws.mergeCells(currentRow, 1, currentRow, TOTAL_COLS);
-      const accentCell = ws.getCell(currentRow, 1);
-      accentCell.fill = {
-        type: "pattern",
-        pattern: "solid",
-        fgColor: { argb: `FF${BRAND.VERDE_ALEGRIA}` },
-      };
-      accentCell.border = { top: brandBorder, left: strongBorder, bottom: strongBorder, right: strongBorder };
-      ws.getRow(currentRow).height = 6;
       currentRow++;
 
       // Fila de respiro al pie del acta (dentro de su propia página)
@@ -1330,15 +1081,15 @@ export async function GET(req: NextRequest) {
     const buffer = await workbook.xlsx.writeBuffer();
 
     // ── 9. Return as downloadable file ──────────────────
-    const fileSuffix = mes || "Historico";
-    const tipoSuffix = tipo === "dotacion" ? "Dotacion" : "EPP";
-    const empleadoLabel = idEmpleadoFilter
-      ? `_${(personalMap.get(idEmpleadoFilter)?.nombre || idEmpleadoFilter)
-          .replace(/\s+/g, "_")
-          .replace(/[^\w\-.]/g, "")
-          .slice(0, 30)}`
+    // PRC-SST-001 §7.5: CÓDIGO_NOMBRE-CORTO_Vxx + lo que identifica la descarga
+    const empleado = idEmpleadoFilter
+      ? personalMap.get(idEmpleadoFilter)?.nombre || idEmpleadoFilter
       : "";
-    const filename = `Entregas_${tipoSuffix}${empleadoLabel}_Sirius_${fileSuffix}.xlsx`;
+    const filename = nombreArchivo(
+      FORMATO,
+      "xlsx",
+      [empleado, mes || "Historico"].filter(Boolean).join("_")
+    );
 
     return new NextResponse(buffer, {
       status: 200,

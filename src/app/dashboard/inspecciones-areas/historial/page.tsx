@@ -1,5 +1,6 @@
 "use client";
 
+import { nombreDescarga } from "@/shared/utils";
 import { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
@@ -368,7 +369,7 @@ export default function HistorialInspeccionesAreasPage() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `Inspeccion_${insp.idInspeccion}.xlsx`;
+      a.download = nombreDescarga(res, `Inspeccion_${insp.idInspeccion}.xlsx`);
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -403,7 +404,7 @@ export default function HistorialInspeccionesAreasPage() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `Inspeccion_${insp.idInspeccion}.pdf`;
+      a.download = nombreDescarga(res, `Inspeccion_${insp.idInspeccion}.pdf`);
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);

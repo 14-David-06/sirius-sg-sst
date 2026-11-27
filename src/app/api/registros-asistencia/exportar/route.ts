@@ -1,7 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
-import fs from "fs";
-import path from "path";
 import ExcelJS from "exceljs";
 import {
   airtableSGSSTConfig,
@@ -9,6 +7,21 @@ import {
   getSGSSTHeaders,
 } from "@/infrastructure/config/airtableSGSST";
 import { resolverCargosVigentes } from "@/lib/cargosVigentes";
+import { formatearFecha, formatearHora } from "@/lib/documentos/estandar";
+import { FORMATOS, nombreArchivo } from "@/lib/documentos/listadoMaestro";
+import {
+  EMU_POR_PX,
+  aplicarMembrete,
+  bandaEncabezado,
+  configurarHoja,
+  estiloCelda,
+  estiloEtiqueta,
+  estiloValor,
+  filaEncabezado,
+  filasMembrete,
+  tituloSeccion,
+  valorCelda,
+} from "@/lib/documentos/excel";
 
 // ══════════════════════════════════════════════════════════
 // AES-256-CBC Descifrado
@@ -161,27 +174,62 @@ function convertSignatureToBlackTransparent(base64Data: string): string {
 }
 
 // ══════════════════════════════════════════════════════════
-// Paleta Profesional (escala de grises, texto negro)
+// Formato FT-SST-021 — estándar PRC-SST-001 v02
 // ══════════════════════════════════════════════════════════
-const BRAND = {
-  HEADER_DARK:   "404040",  // encabezado oscuro (fondo)
-  HEADER_MID:    "C8C8C8",  // encabezado medio (secciones)
-  LABEL_BG:      "EFEFEF",  // fondo de etiquetas
-  WHITE:         "FFFFFF",
-  BLACK:         "000000",
-  BORDER:        "808080",
-};
-
-const allBorders: Partial<ExcelJS.Borders> = {
-  top:    { style: "thin", color: { argb: `FF${BRAND.BORDER}` } },
-  left:   { style: "thin", color: { argb: `FF${BRAND.BORDER}` } },
-  bottom: { style: "thin", color: { argb: `FF${BRAND.BORDER}` } },
-  right:  { style: "thin", color: { argb: `FF${BRAND.BORDER}` } },
-};
+const FORMATO = FORMATOS.ASISTENCIA;
 
 const TOTAL_COLS = 5; // ITEM, NOMBRE, CEDULA, LABOR, FIRMA
 const MIN_ROWS = 30;
-const SIGNATURE_ROW_HEIGHT = 80;
+const SIGNATURE_ROW_HEIGHT = 80; // pt
+/** Ancho en píxeles de la columna FIRMA (36 caracteres ≈ 36·7 + 5). */
+const COL_FIRMA_PX = 257;
+const FIRMA_W = 220;
+const FIRMA_H = 70;
+
+/** Inserta la firma centrada en la celda FIRMA de la fila indicada. */
+function insertarFirma(
+  workbook: ExcelJS.Workbook,
+  ws: ExcelJS.Worksheet,
+  fila: number,
+  signatureDataUrl: string
+): void {
+  const matches = signatureDataUrl.match(/^data:image\/(png|jpeg|jpg|gif);base64,(.+)$/);
+  if (!matches) return;
+  const extension = matches[1] === "jpg" ? "jpeg" : matches[1];
+  let base64Data = matches[2];
+  if (extension === "png") base64Data = convertSignatureToBlackTransparent(base64Data);
+  const imageId = workbook.addImage({ base64: base64Data, extension: extension as "png" | "jpeg" | "gif" });
+  const altoFilaPx = (SIGNATURE_ROW_HEIGHT * 4) / 3;
+  ws.addImage(imageId, {
+    tl: {
+      nativeCol: TOTAL_COLS - 1,
+      nativeColOff: Math.round(((COL_FIRMA_PX - FIRMA_W) / 2) * EMU_POR_PX),
+      nativeRow: fila - 1,
+      nativeRowOff: Math.round(((altoFilaPx - FIRMA_H) / 2) * EMU_POR_PX),
+    } as unknown as ExcelJS.Anchor,
+    ext: { width: FIRMA_W, height: FIRMA_H },
+    editAs: "oneCell",
+  });
+}
+
+/** Etiqueta en una celda (o rango) y valor en otra (o rango). */
+function parEtiquetaValor(
+  ws: ExcelJS.Worksheet,
+  fila: number,
+  etiqueta: [number, number],
+  valor: [number, number],
+  textoEtiqueta: string,
+  textoValor: string | number | null | undefined
+): void {
+  if (etiqueta[1] > etiqueta[0]) ws.mergeCells(fila, etiqueta[0], fila, etiqueta[1]);
+  if (valor[1] > valor[0]) ws.mergeCells(fila, valor[0], fila, valor[1]);
+  const cE = ws.getCell(fila, etiqueta[0]);
+  cE.value = textoEtiqueta;
+  for (let c = etiqueta[0]; c <= etiqueta[1]; c++) estiloEtiqueta(ws.getCell(fila, c));
+  const cV = ws.getCell(fila, valor[0]);
+  cV.value = valorCelda(textoValor);
+  for (let c = valor[0]; c <= valor[1]; c++) estiloValor(ws.getCell(fila, c));
+}
 
 // ══════════════════════════════════════════════════════════
 // POST /api/registros-asistencia/exportar
@@ -212,7 +260,7 @@ export async function POST(request: NextRequest) {
 
     // Helper: strip diacritics for accent-insensitive comparison
     const stripAccents = (s: string) =>
-      s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
+      s.normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase();
 
     // 1. Fetch cabecera
     const cabeceraUrl = `${getSGSSTUrl(eventosCapacitacionTableId)}/${registroRecordId}?returnFieldsByFieldId=true`;
@@ -332,262 +380,96 @@ export async function POST(request: NextRequest) {
 
     const ws = workbook.addWorksheet("Registro Asistencia", {
       properties: { defaultColWidth: 16 },
-      pageSetup: {
-        paperSize: 9, // A4
-        orientation: "portrait",
-        fitToPage: true,
-        fitToWidth: 1,
-        fitToHeight: 0,
-        margins: { left: 0.4, right: 0.4, top: 0.6, bottom: 0.6, header: 0.3, footer: 0.3 },
-      },
     });
 
     // Columnas: ITEM | NOMBRES Y APELLIDOS | No. DE CÉDULA | LABOR | FIRMA
+    // La columna A también lleva las etiquetas del bloque de datos y el logo.
     ws.columns = [
-      { width: 8  }, // A - ITEM
+      { width: 15 }, // A - ITEM / etiquetas / logo
       { width: 30 }, // B - NOMBRES Y APELLIDOS
       { width: 18 }, // C - No. DE CÉDULA
       { width: 22 }, // D - LABOR
       { width: 36 }, // E - FIRMA
     ];
 
-    let row = 1;
+    // ── Membrete institucional ──────────────────────────
+    let row = aplicarMembrete(workbook, ws, FORMATO, {
+      logo: [1, 1],
+      titulo: [2, 4],
+      datos: [5, 5],
+    });
 
-    // ── Cargar logo Sirius ──────────────────────────────
-    let logoImageId: number | null = null;
-    try {
-      const logoPath = path.join(process.cwd(), "public", "logo.png");
-      const logoBuffer = fs.readFileSync(logoPath);
-      logoImageId = workbook.addImage({ base64: logoBuffer.toString("base64"), extension: "png" });
-    } catch { /* logo no disponible */ }
-
-    // ── FILA 1: Logo + Nombre empresa ──────────────────
-    ws.mergeCells(row, 1, row + 1, 1);
-    const logoCell = ws.getCell(row, 1);
-    logoCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${BRAND.LABEL_BG}` } };
-    logoCell.border = allBorders;
-    logoCell.alignment = { horizontal: "center", vertical: "middle" };
-    if (logoImageId !== null) {
-      ws.addImage(logoImageId, {
-        tl: { col: 0.05, row: row - 1 + 0.05 } as unknown as ExcelJS.Anchor,
-        ext: { width: 120, height: 50 },
-        editAs: "oneCell",
-      });
-    }
-
-    ws.mergeCells(row, 2, row, TOTAL_COLS);
-    const companyCell = ws.getCell(row, 2);
-    companyCell.value = "SIRIUS REGENERATIVE SOLUTIONS S.A.S. ZOMAC";
-    companyCell.font = { name: "Calibri", size: 14, bold: true, color: { argb: `FF${BRAND.BLACK}` } };
-    companyCell.alignment = { horizontal: "center", vertical: "middle" };
-    companyCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${BRAND.LABEL_BG}` } };
-    companyCell.border = allBorders;
-    for (let c = 3; c <= TOTAL_COLS; c++) {
-      ws.getCell(row, c).fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${BRAND.LABEL_BG}` } };
-      ws.getCell(row, c).border = allBorders;
-    }
-    ws.getRow(row).height = 32;
+    // ── Datos del evento ────────────────────────────────
+    tituloSeccion(ws, row, 1, TOTAL_COLS, "Datos del evento");
     row++;
 
-    // ── FILA 2: NIT + CÓDIGO ───────────────────────────
-    ws.mergeCells(row, 2, row, 3);
-    const logoCellR2 = ws.getCell(row, 1);
-    logoCellR2.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${BRAND.LABEL_BG}` } };
-    logoCellR2.border = allBorders;
-
-    const nitCell = ws.getCell(row, 2);
-    nitCell.value = "NIT: 901.377.064-8";
-    nitCell.font = { name: "Calibri", size: 10, bold: true, color: { argb: `FF${BRAND.BLACK}` } };
-    nitCell.alignment = { horizontal: "center", vertical: "middle" };
-    nitCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${BRAND.LABEL_BG}` } };
-    nitCell.border = allBorders;
-    ws.getCell(row, 3).border = allBorders;
-
-    ws.mergeCells(row, 4, row, TOTAL_COLS);
-    const codeCell = ws.getCell(row, 4);
-    codeCell.value = "CÓDIGO: FT-SST-021    VERSIÓN: 001    FECHA: 02-10-2023";
-    codeCell.font = { name: "Calibri", size: 9, bold: true, color: { argb: `FF${BRAND.BLACK}` } };
-    codeCell.alignment = { horizontal: "center", vertical: "middle" };
-    codeCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${BRAND.LABEL_BG}` } };
-    codeCell.border = allBorders;
-    ws.getCell(row, 5).border = allBorders;
-    ws.getRow(row).height = 20;
-    row++;
-
-    // ── FILA 3: Título ─────────────────────────────────
-    ws.mergeCells(row, 1, row, TOTAL_COLS);
-    const titleCell = ws.getCell(row, 1);
-    titleCell.value = "FORMATO REGISTRO DE ASISTENCIA";
-    titleCell.font = { name: "Calibri", size: 13, bold: true, color: { argb: `FF${BRAND.BLACK}` } };
-    titleCell.alignment = { horizontal: "center", vertical: "middle" };
-    titleCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${BRAND.HEADER_MID}` } };
-    titleCell.border = allBorders;
-    ws.getRow(row).height = 26;
-    row++;
-
-    // ── FILA 4: NOMBRE DEL EVENTO ──────────────────────
-    ws.mergeCells(row, 1, row, TOTAL_COLS);
-    const eventoLabelCell = ws.getCell(row, 1);
-    eventoLabelCell.value = `NOMBRE DEL EVENTO:  ${nombreEvento}`;
-    eventoLabelCell.font = { name: "Calibri", size: 10, bold: true, color: { argb: `FF${BRAND.BLACK}` } };
-    eventoLabelCell.alignment = { vertical: "middle", wrapText: true };
-    eventoLabelCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${BRAND.LABEL_BG}` } };
-    eventoLabelCell.border = allBorders;
-    // Dynamic height: ~15px per line, minimum 22
+    parEtiquetaValor(ws, row, [1, 1], [2, TOTAL_COLS], "EVENTO", nombreEvento);
     const eventLines = (nombreEvento || "").split("\n").length;
     ws.getRow(row).height = Math.max(22, eventLines * 15);
     row++;
 
-    // ── FILA 5: CIUDAD | FECHA | HORA DE INICIO ────────
-    ws.mergeCells(row, 1, row, 2);
-    const ciudadCell = ws.getCell(row, 1);
-    ciudadCell.value = `CIUDAD:  ${(cf[evtF.CIUDAD] as string) || ""}`;
-    ciudadCell.font = { name: "Calibri", size: 10, color: { argb: `FF${BRAND.BLACK}` } };
-    ciudadCell.alignment = { vertical: "middle" };
-    ciudadCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${BRAND.WHITE}` } };
-    ciudadCell.border = allBorders;
-    ws.getCell(row, 2).border = allBorders;
-
     const fechaRaw = (cf[evtF.FECHA] as string) || "";
-    let fechaFormateada = fechaRaw;
-    try {
-      if (fechaRaw) {
-        const d = new Date(fechaRaw + "T12:00:00");
-        fechaFormateada = d.toLocaleDateString("es-CO", {
-          timeZone: "America/Bogota", day: "2-digit", month: "2-digit", year: "numeric"
-        });
-      }
-    } catch { /* mantener raw */ }
-
-    const fechaCell2 = ws.getCell(row, 3);
-    fechaCell2.value = `FECHA:  ${fechaFormateada}`;
-    fechaCell2.font = { name: "Calibri", size: 10, color: { argb: `FF${BRAND.BLACK}` } };
-    fechaCell2.alignment = { vertical: "middle" };
-    fechaCell2.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${BRAND.WHITE}` } };
-    fechaCell2.border = allBorders;
-
-    ws.mergeCells(row, 4, row, TOTAL_COLS);
-    const horaCell = ws.getCell(row, 4);
-    horaCell.value = `HORA DE INICIO:  ${(cf[evtF.HORA_INICIO] as string) || ""}`;
-    horaCell.font = { name: "Calibri", size: 10, color: { argb: `FF${BRAND.BLACK}` } };
-    horaCell.alignment = { vertical: "middle" };
-    horaCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${BRAND.WHITE}` } };
-    horaCell.border = allBorders;
-    ws.getCell(row, 5).border = allBorders;
+    parEtiquetaValor(ws, row, [1, 1], [2, 2], "FECHA", formatearFecha(fechaRaw));
+    parEtiquetaValor(ws, row, [3, 3], [4, TOTAL_COLS], "HORA DE INICIO", formatearHora((cf[evtF.HORA_INICIO] as string) || ""));
     ws.getRow(row).height = 20;
     row++;
 
-    // ── FILA 6: LUGAR | DURACIÓN ────────────────────────
-    ws.mergeCells(row, 1, row, 3);
-    const lugarCell = ws.getCell(row, 1);
-    lugarCell.value = `LUGAR:  ${(cf[evtF.LUGAR] as string) || ""}`;
-    lugarCell.font = { name: "Calibri", size: 10, color: { argb: `FF${BRAND.BLACK}` } };
-    lugarCell.alignment = { vertical: "middle" };
-    lugarCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${BRAND.WHITE}` } };
-    lugarCell.border = allBorders;
-    ws.getCell(row, 2).border = allBorders;
-    ws.getCell(row, 3).border = allBorders;
-
-    ws.mergeCells(row, 4, row, TOTAL_COLS);
-    const duracionCell = ws.getCell(row, 4);
-    duracionCell.value = `DURACIÓN:  ${(cf[evtF.DURACION] as string) || ""}`;
-    duracionCell.font = { name: "Calibri", size: 10, color: { argb: `FF${BRAND.BLACK}` } };
-    duracionCell.alignment = { vertical: "middle" };
-    duracionCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${BRAND.WHITE}` } };
-    duracionCell.border = allBorders;
-    ws.getCell(row, 5).border = allBorders;
+    parEtiquetaValor(ws, row, [1, 1], [2, 2], "CIUDAD", (cf[evtF.CIUDAD] as string) || "");
+    parEtiquetaValor(ws, row, [3, 3], [4, TOTAL_COLS], "DURACIÓN", (cf[evtF.DURACION] as string) || "");
     ws.getRow(row).height = 20;
     row++;
 
-    // ── FILA 7: ÁREA ────────────────────────────────────
-    const areaValor = (cf[evtF.AREA] as string) || "";
-    const areaOpciones = ["OPERACIONES", "GERENCIA", "SG-SST", "OTRO"];
-    const areaLabel = ws.getCell(row, 1);
-    areaLabel.value = "ÁREA";
-    areaLabel.font = { name: "Calibri", size: 10, bold: true, color: { argb: `FF${BRAND.BLACK}` } };
-    areaLabel.alignment = { horizontal: "center", vertical: "middle" };
-    areaLabel.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${BRAND.LABEL_BG}` } };
-    areaLabel.border = allBorders;
-
-    // Mostrar cada opción con su checkbox (X si seleccionada)
-    const areaCols = [2, 3, 4, 5];
-    areaOpciones.forEach((opcion, idx) => {
-      const cell = ws.getCell(row, areaCols[idx]);
-      const isSelected = stripAccents(areaValor) === opcion;
-      cell.value = `${isSelected ? "☑" : "☐"}  ${opcion}`;
-      cell.font = { name: "Calibri", size: 10, color: { argb: `FF${BRAND.BLACK}` }, bold: isSelected };
-      cell.alignment = { horizontal: "left", vertical: "middle" };
-      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${BRAND.WHITE}` } };
-      cell.border = allBorders;
-    });
+    parEtiquetaValor(ws, row, [1, 1], [2, TOTAL_COLS], "LUGAR", (cf[evtF.LUGAR] as string) || "");
     ws.getRow(row).height = 20;
     row++;
 
-    // ── FILA 8: TIPO ────────────────────────────────────
-    const tipoValor = (cf[evtF.TIPO] as string) || "";
-    const tipoOpciones = ["INDUCCION", "CAPACITACION", "CHARLA", "CAPACITACION/CHARLA"];
-    const tipoLabel = ws.getCell(row, 1);
-    tipoLabel.value = "TIPO";
-    tipoLabel.font = { name: "Calibri", size: 10, bold: true, color: { argb: `FF${BRAND.BLACK}` } };
-    tipoLabel.alignment = { horizontal: "center", vertical: "middle" };
-    tipoLabel.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${BRAND.LABEL_BG}` } };
-    tipoLabel.border = allBorders;
+    // ÁREA y TIPO: cada opción con su casilla (marcada si es la del evento)
+    const opcionesCols = [2, 3, 4, 5];
+    const filaOpciones = (etiqueta: string, valor: string, opciones: string[]) => {
+      const cE = ws.getCell(row, 1);
+      cE.value = etiqueta;
+      estiloEtiqueta(cE);
+      opciones.forEach((opcion, idx) => {
+        const cell = ws.getCell(row, opcionesCols[idx]);
+        const marcada = stripAccents(valor) === opcion;
+        cell.value = `${marcada ? "☑" : "☐"}  ${opcion}`;
+        estiloValor(cell);
+        if (marcada) cell.font = { ...cell.font, bold: true };
+      });
+      ws.getRow(row).height = 20;
+      row++;
+    };
+    filaOpciones("ÁREA", (cf[evtF.AREA] as string) || "", ["OPERACIONES", "GERENCIA", "SG-SST", "OTRO"]);
+    filaOpciones("TIPO", (cf[evtF.TIPO] as string) || "", ["INDUCCION", "CAPACITACION", "CHARLA", "CAPACITACION/CHARLA"]);
 
-    tipoOpciones.forEach((opcion, idx) => {
-      const cell = ws.getCell(row, areaCols[idx]);
-      const isSelected = stripAccents(tipoValor) === opcion;
-      cell.value = `${isSelected ? "☑" : "☐"}  ${opcion}`;
-      cell.font = { name: "Calibri", size: 10, color: { argb: `FF${BRAND.BLACK}` }, bold: isSelected };
-      cell.alignment = { horizontal: "left", vertical: "middle" };
-      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${BRAND.WHITE}` } };
-      cell.border = allBorders;
-    });
-    ws.getRow(row).height = 20;
-    row++;
-
-    // ── FILA 9+: TEMAS TRATADOS ─────────────────────────
-    ws.mergeCells(row, 1, row, TOTAL_COLS);
-    const temasHeaderCell = ws.getCell(row, 1);
-    temasHeaderCell.value = "TEMAS TRATADOS";
-    temasHeaderCell.font = { name: "Calibri", size: 10, bold: true, color: { argb: `FF${BRAND.BLACK}` } };
-    temasHeaderCell.alignment = { horizontal: "center", vertical: "middle" };
-    temasHeaderCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${BRAND.HEADER_MID}` } };
-    temasHeaderCell.border = allBorders;
-    ws.getRow(row).height = 20;
+    // ── Temas tratados ──────────────────────────────────
+    bandaEncabezado(ws, row, 1, TOTAL_COLS, "TEMAS TRATADOS");
     row++;
 
     ws.mergeCells(row, 1, row + 2, TOTAL_COLS);
     const temasCell = ws.getCell(row, 1);
-    temasCell.value = temasRaw;
-    temasCell.font = { name: "Calibri", size: 10, color: { argb: `FF${BRAND.BLACK}` } };
-    temasCell.alignment = { vertical: "top", wrapText: true };
-    temasCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${BRAND.WHITE}` } };
-    temasCell.border = allBorders;
+    temasCell.value = valorCelda(temasRaw);
     for (let r2 = row; r2 <= row + 2; r2++) {
       ws.getRow(r2).height = 18;
-      for (let c = 2; c <= TOTAL_COLS; c++) ws.getCell(r2, c).border = allBorders;
+      for (let c = 1; c <= TOTAL_COLS; c++) estiloValor(ws.getCell(r2, c));
     }
-    row += 3;
+    temasCell.alignment = { vertical: "top", horizontal: "left", wrapText: true };
+    row += 4;
 
-    // ── ENCABEZADO DE TABLA DE ASISTENTES ───────────────
+    // ── Encabezado de la tabla de asistentes ────────────
     const colHeaders = ["ITEM", "NOMBRES Y APELLIDOS", "No. DE CÉDULA", "LABOR", "FIRMA"];
     colHeaders.forEach((header, idx) => {
-      const cell = ws.getCell(row, idx + 1);
-      cell.value = header;
-      cell.font = { name: "Calibri", size: 10, bold: true, color: { argb: `FF${BRAND.BLACK}` } };
-      cell.alignment = { horizontal: "center", vertical: "middle" };
-      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${BRAND.HEADER_MID}` } };
-      cell.border = allBorders;
+      ws.getCell(row, idx + 1).value = header;
     });
-    ws.getRow(row).height = 22;
+    filaEncabezado(ws, row, 1, TOTAL_COLS, { alto: 22 });
     row++;
 
-    // ── FILAS DE ASISTENTES (mínimo 30) ─────────────────
+    // ── Filas de asistentes (mínimo 30) ─────────────────
+    // Las filas sobrantes quedan en blanco a propósito: son renglones para
+    // diligenciar a mano en la copia impresa, no datos que «no aplican».
     const rowCount = Math.max(asistentes.length, MIN_ROWS);
     for (let i = 0; i < rowCount; i++) {
       const asistente = asistentes[i];
-      const isEven = i % 2 === 0;
-      const rowBg = isEven ? BRAND.WHITE : "F7F7F7";
 
       // Intentar descifrar firma
       let signatureDataUrl: string | undefined;
@@ -602,97 +484,51 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      const rowHeight = signatureDataUrl ? SIGNATURE_ROW_HEIGHT : 22;
-      ws.getRow(row).height = rowHeight;
+      ws.getRow(row).height = signatureDataUrl ? SIGNATURE_ROW_HEIGHT : 22;
 
-      // ITEM
-      const itemCell = ws.getCell(row, 1);
-      itemCell.value = i + 1;
-      itemCell.font = { name: "Calibri", size: 10, color: { argb: `FF${BRAND.BLACK}` } };
-      itemCell.alignment = { horizontal: "center", vertical: "middle" };
-      itemCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${rowBg}` } };
-      itemCell.border = allBorders;
+      const cedula = asistente ? (asistente.fields[asisF.CEDULA] as string) || "" : "";
+      const valores: (string | number)[] = asistente
+        ? [
+            i + 1,
+            valorCelda((asistente.fields[asisF.NOMBRES] as string) || ""),
+            valorCelda(cedula),
+            valorCelda(cargosVigentes[cedula] || (asistente.fields[asisF.LABOR] as string) || ""),
+            "",
+          ]
+        : [i + 1, "", "", "", ""];
 
-      // NOMBRE
-      const nombreCell = ws.getCell(row, 2);
-      nombreCell.value = asistente ? (asistente.fields[asisF.NOMBRES] as string) || "" : "";
-      nombreCell.font = { name: "Calibri", size: 10, color: { argb: `FF${BRAND.BLACK}` } };
-      nombreCell.alignment = { vertical: "middle", wrapText: true };
-      nombreCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${rowBg}` } };
-      nombreCell.border = allBorders;
-
-      // CÉDULA
-      const cedulaCell = ws.getCell(row, 3);
-      cedulaCell.value = asistente ? (asistente.fields[asisF.CEDULA] as string) || "" : "";
-      cedulaCell.font = { name: "Calibri", size: 10, color: { argb: `FF${BRAND.BLACK}` } };
-      cedulaCell.alignment = { horizontal: "center", vertical: "middle" };
-      cedulaCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${rowBg}` } };
-      cedulaCell.border = allBorders;
-
-      // LABOR
-      const laborCell = ws.getCell(row, 4);
-      laborCell.value = asistente
-        ? cargosVigentes[(asistente.fields[asisF.CEDULA] as string) || ""] ||
-          (asistente.fields[asisF.LABOR] as string) ||
-          ""
-        : "";
-      laborCell.font = { name: "Calibri", size: 10, color: { argb: `FF${BRAND.BLACK}` } };
-      laborCell.alignment = { vertical: "middle", wrapText: true };
-      laborCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${rowBg}` } };
-      laborCell.border = allBorders;
-
-      // FIRMA
-      const firmaCell = ws.getCell(row, 5);
-      firmaCell.alignment = { horizontal: "center", vertical: "middle" };
-      firmaCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${rowBg}` } };
-      firmaCell.border = allBorders;
+      valores.forEach((valor, idx) => {
+        const cell = ws.getCell(row, idx + 1);
+        cell.value = valor;
+        const centrado = idx === 0 || idx === 2 || idx === 4;
+        estiloCelda(cell, i, { horizontal: centrado ? "center" : "left" });
+      });
 
       if (signatureDataUrl) {
         try {
-          const matches = signatureDataUrl.match(/^data:image\/(png|jpeg|jpg|gif);base64,(.+)$/);
-          if (matches) {
-            const extension = matches[1] === "jpg" ? "jpeg" : matches[1];
-            let base64Data = matches[2];
-            if (extension === "png") base64Data = convertSignatureToBlackTransparent(base64Data);
-            const imageId = workbook.addImage({ base64: base64Data, extension: extension as "png" | "jpeg" | "gif" });
-            ws.addImage(imageId, {
-              tl: { col: 4.02, row: row - 1 + 0.05 } as unknown as ExcelJS.Anchor,
-              ext: { width: 250, height: 70 },
-              editAs: "oneCell",
-            });
-          }
+          insertarFirma(workbook, ws, row, signatureDataUrl);
         } catch { /* imagen no disponible */ }
       }
 
       row++;
     }
 
-    // ── FOOTER: NOMBRE Y FIRMA DEL CONFERENCISTA ────────
-    ws.getRow(row).height = 20;
-    const confLabelCell = ws.getCell(row, 1);
-    confLabelCell.value = "NOMBRE DEL CONFERENCISTA:";
-    confLabelCell.font = { name: "Calibri", size: 10, bold: true, color: { argb: `FF${BRAND.BLACK}` } };
-    confLabelCell.alignment = { vertical: "middle" };
-    confLabelCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${BRAND.LABEL_BG}` } };
-    confLabelCell.border = allBorders;
-
-    ws.mergeCells(row, 2, row, 3);
-    const confNombreCell = ws.getCell(row, 2);
-    confNombreCell.value = (cf[evtF.NOMBRE_CONFERENCISTA] as string) || "";
-    confNombreCell.font = { name: "Calibri", size: 10, color: { argb: `FF${BRAND.BLACK}` } };
-    confNombreCell.alignment = { vertical: "middle" };
-    confNombreCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${BRAND.WHITE}` } };
-    confNombreCell.border = allBorders;
-    ws.getCell(row, 3).border = allBorders;
-
+    // ── Conferencista ───────────────────────────────────
+    row++;
+    parEtiquetaValor(
+      ws,
+      row,
+      [1, 1],
+      [2, 3],
+      "CONFERENCISTA",
+      (cf[evtF.NOMBRE_CONFERENCISTA] as string) || ""
+    );
     const confFirmaLabelCell = ws.getCell(row, 4);
-    confFirmaLabelCell.value = "FIRMA DEL CONFERENCISTA:";
-    confFirmaLabelCell.font = { name: "Calibri", size: 10, bold: true, color: { argb: `FF${BRAND.BLACK}` } };
-    confFirmaLabelCell.alignment = { vertical: "middle" };
-    confFirmaLabelCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${BRAND.LABEL_BG}` } };
-    confFirmaLabelCell.border = allBorders;
+    confFirmaLabelCell.value = "FIRMA DEL CONFERENCISTA";
+    estiloEtiqueta(confFirmaLabelCell);
+    // La celda de la firma queda en blanco: lleva la imagen o se firma a mano.
+    estiloValor(ws.getCell(row, 5), { horizontal: "center" });
 
-    // Firma del conferencista
     const firmaConfEncriptada = (cf[evtF.FIRMA_CONFERENCISTA] as string) || "";
     let confSignatureDataUrl: string | undefined;
     if (firmaConfEncriptada && AES_SECRET) {
@@ -703,39 +539,24 @@ export async function POST(request: NextRequest) {
       } catch { /* no descifrar */ }
     }
 
-    const confFirmaCell = ws.getCell(row, 5);
-    confFirmaCell.alignment = { horizontal: "center", vertical: "middle" };
-    confFirmaCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${BRAND.WHITE}` } };
-    confFirmaCell.border = allBorders;
-
     if (confSignatureDataUrl) {
       ws.getRow(row).height = SIGNATURE_ROW_HEIGHT;
       try {
-        const matches = confSignatureDataUrl.match(/^data:image\/(png|jpeg|jpg|gif);base64,(.+)$/);
-        if (matches) {
-          const extension = matches[1] === "jpg" ? "jpeg" : matches[1];
-          let base64Data = matches[2];
-          if (extension === "png") base64Data = convertSignatureToBlackTransparent(base64Data);
-          const imageId = workbook.addImage({ base64: base64Data, extension: extension as "png" | "jpeg" | "gif" });
-          ws.addImage(imageId, {
-            tl: { col: 4.02, row: row - 1 + 0.05 } as unknown as ExcelJS.Anchor,
-            ext: { width: 250, height: 70 },
-            editAs: "oneCell",
-          });
-        }
+        insertarFirma(workbook, ws, row, confSignatureDataUrl);
       } catch { /* imagen no disponible */ }
     } else {
       ws.getRow(row).height = 50;
     }
 
+    // ── Impresión: A4 vertical, membrete en cada hoja ───
+    configurarHoja(ws, { orientacion: "portrait", papel: "a4", filasRepetir: filasMembrete() });
+    ws.pageSetup.printArea = `A1:E${row}`;
+
     // 4. Generar buffer y retornar
     const buffer = await workbook.xlsx.writeBuffer();
-    const nombreEventoFile = nombreEvento
-      .replace(/[^a-zA-Z0-9áéíóúÁÉÍÓÚñÑ\s]/g, "")
-      .replace(/\s+/g, "_")
-      .substring(0, 40);
-    const fechaStr = new Date().toISOString().slice(0, 10);
-    const filename = `Asistencia_${nombreEventoFile}_${fechaStr}.xlsx`;
+    const codigoEvento = typeof cf[evtF.CODIGO] === "string" ? (cf[evtF.CODIGO] as string) : "";
+    const detalle = codigoEvento || fechaRaw || new Date().toISOString().slice(0, 10);
+    const filename = nombreArchivo(FORMATO, "xlsx", detalle);
 
     return new NextResponse(buffer, {
       status: 200,

@@ -5,6 +5,8 @@
 // "Programación Capacitaciones" (FK).
 // ══════════════════════════════════════════════════════════
 
+import { FORMATOS, type FormatoControlado } from "@/lib/documentos/listadoMaestro";
+
 export type ComiteTipo = "COPASST" | "COCOLAB";
 export type EstadoActa = "borrador" | "firmada";
 
@@ -144,20 +146,13 @@ export interface ActaCocolab extends ActaBase {
 
 export type ActaCompleta = ActaCopasst | ActaCocolab;
 
+// Código, versión y fecha de cada acta: vienen del espejo del Listado Maestro
+// FT-SST-055 (PRC-SST-001). Antes el COCOLAB salía con un código mal escrito
+// («F-TSST-017»).
 export const FORMATO_COMITE = {
-  COPASST: {
-    codigo: "FT-SST-008",
-    version: "002",
-    fechaEdicion: "01-04-2026",
-    nombre: "ACTA DE REUNIÓN COMITÉ PARITARIO DE SEGURIDAD Y SALUD EN EL TRABAJO",
-  },
-  COCOLAB: {
-    codigo: "F-TSST-017",
-    version: "002",
-    fechaEdicion: "01-04-2026",
-    nombre: "ACTA DE REUNIÓN COMITÉ DE CONVIVENCIA LABORAL",
-  },
-} as const;
+  COPASST: FORMATOS.ACTA_COPASST,
+  COCOLAB: FORMATOS.ACTA_COCOLAB,
+} as const satisfies Record<ComiteTipo, FormatoControlado>;
 
 // Quórum mínimo (Res. 0312/2019 art. 24 + Res. 652/2012)
 export function validarQuorum(

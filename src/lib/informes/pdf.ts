@@ -1,5 +1,9 @@
 // ══════════════════════════════════════════════════════════
-// Generador PDF — Informe mensual de gestión SST
+// Generador PDF — Informe mensual de gestión SST (FT-SST-070)
+//
+// Presentación según PRC-SST-001 v02: membrete y pie de la plantilla V02,
+// títulos de sección en negro, tablas con encabezado Azul Sirius y filas
+// alternas, cifras con coma decimal y fechas DD/MM/AAAA.
 //
 // Siete secciones, en el orden del formato impreso:
 //   1. Estadísticas legales (los 18 indicadores)
@@ -13,107 +17,113 @@
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 import {
-  C,
-  EMPRESA,
-  cargarLogo,
-  checkPage,
+  RGB,
   formatearFecha,
+  formatearFechaHora,
+  formatearNumero,
+} from "@/lib/documentos/estandar";
+import { FORMATOS } from "@/lib/documentos/listadoMaestro";
+import {
+  MARGEN_X,
+  Y_CONTENIDO,
+  anchoContenido,
+  aplicarMembreteYPie,
+  asegurarEspacio,
+  celdaPdf,
+  finTabla,
+  opcionesTabla,
   parrafo,
-  renderEncabezado,
-  renderPiePagina,
-  renderTitulo,
-  saneaFilas,
-  textoSeguroPdf,
+  tablaDatos,
+  textoPdf,
   tituloSeccion,
-  type MetadatosFormato,
-} from "@/lib/pdf/corporativo";
+} from "@/lib/documentos/pdf";
 import type { InformeMensual } from "./types";
 
-const FORMATO: MetadatosFormato = {
-  codigo: "FT-SST-070",
-  version: "01",
-  fechaEdicion: "25/08/2026",
-  nombre: "INFORME MENSUAL DE GESTIÓN SST",
-};
+const FORMATO = FORMATOS.INFORME_MENSUAL;
 
-/** jsPDF con la propiedad que agrega jsPDF-AutoTable tras dibujar. */
-type DocAT = jsPDF & { lastAutoTable: { finalY: number } };
+/**
+ * PRC-SST-001 §7.5: primera mención con la razón social completa. Se usa si
+ * el entorno no define SST_RAZON_SOCIAL ni EMPRESA_RAZON_SOCIAL; el membrete
+ * de la plantilla V02 ya no lleva datos de la empresa, así que el PDF no exige
+ * las variables EMPRESA_* para generarse.
+ */
+const RAZON_SOCIAL_POR_DEFECTO = "Sirius Regenerative Solutions S.A.S. ZOMAC";
 
-/** Estilo base de todas las tablas del informe. */
-function estiloTabla(M: number, CW: number) {
-  return {
-    margin: { left: M, right: M, bottom: 28 },
-    tableWidth: CW,
-    theme: "plain" as const,
-    styles: {
-      fontSize: 8,
-      cellPadding: { top: 1.8, bottom: 1.8, left: 2.5, right: 2.5 },
-      lineColor: C.NEGRO,
-      lineWidth: 0.25,
-      textColor: C.NEGRO,
-      overflow: "linebreak" as const,
-    },
-    headStyles: {
-      fillColor: C.AZUL,
-      textColor: C.BLANCO,
-      fontStyle: "bold" as const,
-      fontSize: 8,
-    },
-  };
-}
+/** Fecha para celdas de PDF: «-» cuando falta (el guion largo no se dibuja). */
+const fecha = (iso: string | null | undefined) => formatearFecha(iso, "-");
+
+/** Cifra con coma decimal; los conteos van sin decimales. */
+const cifra = (n: number) => formatearNumero(n, Number.isInteger(n) ? 0 : 2, "-");
 
 /** Mensaje uniforme para una sección sin registros en el periodo. */
-function sinRegistros(
-  doc: jsPDF,
-  y: number,
-  M: number,
-  CW: number,
-  texto: string
-): number {
-  return parrafo(doc, texto, M, y, CW, {
-    fs: 8.5,
-    style: "italic",
-    color: C.GRIS_TEXTO,
+function sinRegistros(doc: jsPDF, y: number, texto: string): number {
+  return parrafo(doc, texto, y, {
+    tamano: 8.5,
+    estilo: "italic",
+    color: RGB.GRIS_AUXILIAR,
   });
 }
 
-export function generarPdfInformeMensual(informe: InformeMensual): Buffer {
-  const logo64 = cargarLogo();
+/**
+ * Recuadro de aviso dentro de la paleta institucional (§7.1 no admite rojos):
+ * borde Azul Sirius, fondo azul claro y el título en negrita.
+ */
+function recuadroAviso(doc: jsPDF, y: number, titulo: string, lineas: string[]): number {
+  const M = MARGEN_X;
+  const CW = anchoContenido(doc);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(8);
+  // Una línea larga se parte: el alto se calcula con las líneas ya partidas.
+  const partidas = lineas.flatMap(
+    (linea) => doc.splitTextToSize(textoPdf(linea), CW - 10) as string[]
+  );
+  const alto = 7 + partidas.length * 4;
+  y = asegurarEspacio(doc, y, alto);
 
-  // `compress` importa: sin él, jsPDF guarda el logo PNG descomprimido y el
-  // informe pesa ~2.3 MB aunque el mes venga vacío.
+  doc.setFillColor(...RGB.AZUL_FILA_PAR);
+  doc.setDrawColor(...RGB.AZUL_SIRIUS);
+  doc.setLineWidth(0.4);
+  doc.rect(M, y, CW, alto, "FD");
+
+  doc.setTextColor(...RGB.NAVY);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(8.5);
+  doc.text(textoPdf(titulo), M + 3, y + 4.8);
+
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(8);
+  partidas.forEach((linea, i) => {
+    doc.text(linea, M + 5, y + 9 + i * 4);
+  });
+
+  return y + alto + 4;
+}
+
+export function generarPdfInformeMensual(informe: InformeMensual): Buffer {
+  // `compress` importa: sin él, jsPDF guarda el logo PNG descomprimido.
   const doc = new jsPDF({
     orientation: "portrait",
     unit: "mm",
     format: "letter",
     compress: true,
   });
-  const PW = doc.internal.pageSize.getWidth();
-  const PH = doc.internal.pageSize.getHeight();
-  const M = 12;
-  const CW = PW - M * 2;
-  const FH = 24; // alto reservado para el pie
 
-  let y = M;
+  let y = Y_CONTENIDO;
+  y = renderPanelDatos(doc, y, informe);
+  y = renderAvisoOrganizacion(doc, y, informe);
+  y = renderAvisoIncompleto(doc, y, informe);
+  y = renderEstadisticasLegales(doc, y, informe);
+  y = renderAccidentes(doc, y, informe);
+  y = renderInvestigaciones(doc, y, informe);
+  y = renderMedicinaLaboral(doc, y, informe);
+  y = renderInspecciones(doc, y, informe);
+  y = renderActividades(doc, y, informe);
+  renderInduccionesReinducciones(doc, y, informe);
 
-  y = renderEncabezado(doc, y, M, CW, logo64, FORMATO);
-  y = renderTitulo(doc, y, M, CW, `${FORMATO.nombre} — ${informe.periodo.etiqueta}`);
-  y = renderPanelDatos(doc, y, M, CW, informe);
-  y = renderAvisoOrganizacion(doc, y, M, CW, informe);
-  y = renderAvisoIncompleto(doc, y, M, CW, informe);
-  y = renderEstadisticasLegales(doc, y, M, CW, PH, FH, informe);
-  y = renderAccidentes(doc, y, M, CW, PH, FH, informe);
-  y = renderInvestigaciones(doc, y, M, CW, PH, FH, informe);
-  y = renderMedicinaLaboral(doc, y, M, CW, PH, FH, informe);
-  y = renderInspecciones(doc, y, M, CW, PH, FH, informe);
-  y = renderActividades(doc, y, M, CW, PH, FH, informe);
-  renderInduccionesReinducciones(doc, y, M, CW, PH, FH, informe);
-
-  const totalPaginas = doc.getNumberOfPages();
-  for (let p = 1; p <= totalPaginas; p++) {
-    doc.setPage(p);
-    renderPiePagina(doc, M, CW, PW, PH, p, totalPaginas);
-  }
+  // El periodo va en el título del membrete: queda a la vista en cada hoja.
+  aplicarMembreteYPie(doc, FORMATO, {
+    titulo: `${FORMATO.titulo} · ${informe.periodo.etiqueta}`,
+  });
 
   return Buffer.from(doc.output("arraybuffer"));
 }
@@ -122,59 +132,23 @@ export function generarPdfInformeMensual(informe: InformeMensual): Buffer {
 // Secciones
 // ══════════════════════════════════════════════════════════
 
-function renderPanelDatos(
-  doc: jsPDF,
-  y: number,
-  M: number,
-  CW: number,
-  informe: InformeMensual
-): number {
-  const cW = CW / 2;
-  const generado = new Date(informe.generadoEn).toLocaleDateString("es-CO", {
-    timeZone: "America/Bogota",
-    day: "2-digit",
-    month: "long",
-    year: "numeric",
-  });
-
-  autoTable(doc, {
-    ...estiloTabla(M, CW),
-    startY: y,
-    columnStyles: {
-      0: { fontStyle: "bold", cellWidth: cW * 0.35, fillColor: C.GRIS_CLARO },
-      1: { cellWidth: cW * 0.65 },
-      2: { fontStyle: "bold", cellWidth: cW * 0.35, fillColor: C.GRIS_CLARO },
-      3: { cellWidth: cW * 0.65 },
-    },
-    body: saneaFilas([
-      [
-        "Empresa:",
-        informe.organizacion.razonSocial,
-        "Periodo:",
-        informe.periodo.etiqueta,
-      ],
-      [
-        "Responsable:",
-        informe.organizacion.responsableNombre,
-        "Desde:",
-        formatearFecha(informe.periodo.desde),
-      ],
-      [
-        "Cargo:",
-        informe.organizacion.responsableCargo,
-        "Hasta:",
-        formatearFecha(informe.periodo.hasta),
-      ],
-      [
-        "Licencia SST:",
-        `No. ${informe.organizacion.licenciaSST}`,
-        "Generado:",
-        generado,
-      ],
-    ]),
-  });
-
-  return (doc as DocAT).lastAutoTable.finalY + 4;
+function renderPanelDatos(doc: jsPDF, y: number, informe: InformeMensual): number {
+  const org = informe.organizacion;
+  y = tablaDatos(
+    doc,
+    [
+      ["Empresa", org.razonSocial || RAZON_SOCIAL_POR_DEFECTO],
+      ["Periodo", informe.periodo.etiqueta],
+      ["Responsable", org.responsableNombre],
+      ["Desde", fecha(informe.periodo.desde)],
+      ["Cargo", org.responsableCargo],
+      ["Hasta", fecha(informe.periodo.hasta)],
+      ["Licencia SST", `No. ${org.licenciaSST}`],
+      ["Generado", formatearFechaHora(informe.generadoEn, "-")],
+    ],
+    y
+  );
+  return y + 5;
 }
 
 /**
@@ -184,37 +158,12 @@ function renderPanelDatos(
  * los define, el documento igual se genera —para no bloquear el trabajo— pero
  * debe decir en su cara que hay que revisarlos.
  */
-function renderAvisoOrganizacion(
-  doc: jsPDF,
-  y: number,
-  M: number,
-  CW: number,
-  informe: InformeMensual
-): number {
+function renderAvisoOrganizacion(doc: jsPDF, y: number, informe: InformeMensual): number {
   if (!informe.organizacion.usandoValoresPorDefecto) return y;
-
   const campos = informe.organizacion.camposPorDefecto.join(", ");
-  const alto = 12;
-
-  doc.setFillColor(255, 248, 235);
-  doc.setDrawColor(...C.ROJO);
-  doc.setLineWidth(0.3);
-  doc.rect(M, y, CW, alto, "FD");
-
-  doc.setTextColor(...C.ROJO);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(8);
-  doc.text("Verificar el encabezado antes de firmar", M + 3, y + 4.5);
-
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(7.5);
-  doc.text(
-    textoSeguroPdf(`Se usaron valores de reserva para: ${campos}.`),
-    M + 5,
-    y + 8.5
-  );
-
-  return y + alto + 4;
+  return recuadroAviso(doc, y, "Verificar el encabezado antes de firmar", [
+    `Se usaron valores de reserva para: ${campos}.`,
+  ]);
 }
 
 /**
@@ -223,96 +172,52 @@ function renderAvisoOrganizacion(
  * Un mes sin actividad y un mes con la consulta rota producen las mismas
  * tablas vacías; quien firma el informe necesita poder distinguirlos.
  */
-function renderAvisoIncompleto(
-  doc: jsPDF,
-  y: number,
-  M: number,
-  CW: number,
-  informe: InformeMensual
-): number {
+function renderAvisoIncompleto(doc: jsPDF, y: number, informe: InformeMensual): number {
   if (informe.seccionesIncompletas.length === 0) return y;
-
-  const alto = 6 + informe.seccionesIncompletas.length * 4;
-  doc.setFillColor(255, 240, 240);
-  doc.setDrawColor(...C.ROJO);
-  doc.setLineWidth(0.3);
-  doc.rect(M, y, CW, alto, "FD");
-
-  doc.setTextColor(...C.ROJO);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(8);
-  doc.text(
-    "Informe incompleto — las siguientes consultas no se pudieron leer:",
-    M + 3,
-    y + 4.5
+  return recuadroAviso(
+    doc,
+    y,
+    "Informe incompleto: las siguientes consultas no se pudieron leer",
+    informe.seccionesIncompletas.map((fallo) => `· ${fallo}`)
   );
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(7.5);
-  informe.seccionesIncompletas.forEach((fallo, i) => {
-    doc.text(textoSeguroPdf(`• ${fallo}`), M + 5, y + 8.5 + i * 4);
-  });
-
-  return y + alto + 4;
 }
 
-function renderEstadisticasLegales(
-  doc: jsPDF,
-  y: number,
-  M: number,
-  CW: number,
-  PH: number,
-  FH: number,
-  informe: InformeMensual
-): number {
-  y = checkPage(doc, y, 60, PH, FH);
-  y = tituloSeccion(doc, "1. ESTADÍSTICAS LEGALES", M, CW, y);
+function renderEstadisticasLegales(doc: jsPDF, y: number, informe: InformeMensual): number {
+  const CW = anchoContenido(doc);
+  y = asegurarEspacio(doc, y, 60);
+  y = tituloSeccion(doc, "1. ESTADÍSTICAS LEGALES", y);
 
   autoTable(doc, {
-    ...estiloTabla(M, CW),
+    ...opcionesTabla(doc),
     startY: y,
     head: [["Indicador", "Valor", "Fuente"]],
     columnStyles: {
       0: { cellWidth: CW * 0.62 },
       1: { cellWidth: CW * 0.13, halign: "center", fontStyle: "bold" },
-      2: { cellWidth: CW * 0.25, fontSize: 7.5, textColor: C.GRIS_TEXTO },
+      2: { cellWidth: CW * 0.25, fontSize: 7.5, textColor: RGB.GRIS_AUXILIAR },
     },
-    body: saneaFilas(
-      informe.estadisticasLegales.map((f) => [
-        f.indicador,
-        String(f.valor),
-        f.origen,
-      ])
-    ),
+    body: informe.estadisticasLegales.map((f) => [
+      celdaPdf(f.indicador),
+      cifra(f.valor),
+      celdaPdf(f.origen),
+    ]),
   });
 
-  return (doc as DocAT).lastAutoTable.finalY + 4;
+  return finTabla(doc) + 5;
 }
 
-function renderAccidentes(
-  doc: jsPDF,
-  y: number,
-  M: number,
-  CW: number,
-  PH: number,
-  FH: number,
-  informe: InformeMensual
-): number {
-  y = checkPage(doc, y, 45, PH, FH);
-  y = tituloSeccion(doc, "2. GESTIÓN DE ACCIDENTES DE TRABAJO CON LESIÓN", M, CW, y);
+function renderAccidentes(doc: jsPDF, y: number, informe: InformeMensual): number {
+  const CW = anchoContenido(doc);
+  y = asegurarEspacio(doc, y, 45);
+  y = tituloSeccion(doc, "2. GESTIÓN DE ACCIDENTES DE TRABAJO CON LESIÓN", y);
 
   const filas = informe.accidentes.filasAccidentes;
   if (filas.length === 0) {
-    return sinRegistros(
-      doc,
-      y,
-      M,
-      CW,
-      "No se registraron accidentes de trabajo con lesión en el periodo."
-    );
+    return sinRegistros(doc, y, "No se registraron accidentes de trabajo con lesión en el periodo.");
   }
 
   autoTable(doc, {
-    ...estiloTabla(M, CW),
+    ...opcionesTabla(doc),
     startY: y,
     head: [["Trabajador", "Fecha", "Tipo de lesión", "Causa principal", "Días inc.", "Grave"]],
     columnStyles: {
@@ -323,46 +228,31 @@ function renderAccidentes(
       4: { cellWidth: CW * 0.09, halign: "center" },
       5: { cellWidth: CW * 0.08, halign: "center" },
     },
-    body: saneaFilas(
-      filas.map((f) => [
-        f.nombreTrabajador,
-        formatearFecha(f.fechaEvento),
-        f.tipoLesion,
-        f.causaPrincipal,
-        String(f.diasIncapacidad),
-        f.accidenteGrave ? "Sí" : "No",
-      ])
-    ),
+    body: filas.map((f) => [
+      celdaPdf(f.nombreTrabajador),
+      fecha(f.fechaEvento),
+      celdaPdf(f.tipoLesion),
+      celdaPdf(f.causaPrincipal),
+      cifra(f.diasIncapacidad),
+      f.accidenteGrave ? "Sí" : "No",
+    ]),
   });
 
-  return (doc as DocAT).lastAutoTable.finalY + 4;
+  return finTabla(doc) + 5;
 }
 
-function renderInvestigaciones(
-  doc: jsPDF,
-  y: number,
-  M: number,
-  CW: number,
-  PH: number,
-  FH: number,
-  informe: InformeMensual
-): number {
-  y = checkPage(doc, y, 45, PH, FH);
-  y = tituloSeccion(doc, "3. GESTIÓN DE INVESTIGACIÓN DE ACCIDENTES", M, CW, y);
+function renderInvestigaciones(doc: jsPDF, y: number, informe: InformeMensual): number {
+  const CW = anchoContenido(doc);
+  y = asegurarEspacio(doc, y, 45);
+  y = tituloSeccion(doc, "3. GESTIÓN DE INVESTIGACIÓN DE ACCIDENTES", y);
 
   const filas = informe.accidentes.filasInvestigaciones;
   if (filas.length === 0) {
-    return sinRegistros(
-      doc,
-      y,
-      M,
-      CW,
-      "No hubo investigaciones de accidentes en el periodo."
-    );
+    return sinRegistros(doc, y, "No hubo investigaciones de accidentes en el periodo.");
   }
 
   autoTable(doc, {
-    ...estiloTabla(M, CW),
+    ...opcionesTabla(doc),
     startY: y,
     head: [["Trabajador", "Acción preventiva", "Acción correctiva", "Ejecución"]],
     columnStyles: {
@@ -371,44 +261,29 @@ function renderInvestigaciones(
       2: { cellWidth: CW * 0.3 },
       3: { cellWidth: CW * 0.18, halign: "center" },
     },
-    body: saneaFilas(
-      filas.map((f) => [
-        f.nombreTrabajador,
-        f.accionPreventiva,
-        f.accionCorrectiva,
-        formatearFecha(f.fechaEjecucion),
-      ])
-    ),
+    body: filas.map((f) => [
+      celdaPdf(f.nombreTrabajador),
+      celdaPdf(f.accionPreventiva),
+      celdaPdf(f.accionCorrectiva),
+      fecha(f.fechaEjecucion),
+    ]),
   });
 
-  return (doc as DocAT).lastAutoTable.finalY + 4;
+  return finTabla(doc) + 5;
 }
 
-function renderMedicinaLaboral(
-  doc: jsPDF,
-  y: number,
-  M: number,
-  CW: number,
-  PH: number,
-  FH: number,
-  informe: InformeMensual
-): number {
-  y = checkPage(doc, y, 45, PH, FH);
-  y = tituloSeccion(doc, "4. GESTIÓN DE MEDICINA LABORAL", M, CW, y);
+function renderMedicinaLaboral(doc: jsPDF, y: number, informe: InformeMensual): number {
+  const CW = anchoContenido(doc);
+  y = asegurarEspacio(doc, y, 45);
+  y = tituloSeccion(doc, "4. GESTIÓN DE MEDICINA LABORAL", y);
 
   const filas = informe.medicinaLaboral.filasSeguimientos;
   if (filas.length === 0) {
-    return sinRegistros(
-      doc,
-      y,
-      M,
-      CW,
-      "No se registraron seguimientos médicos en el periodo."
-    );
+    return sinRegistros(doc, y, "No se registraron seguimientos médicos en el periodo.");
   }
 
   autoTable(doc, {
-    ...estiloTabla(M, CW),
+    ...opcionesTabla(doc),
     startY: y,
     head: [["Trabajador", "Tipo de seguimiento", "Observaciones"]],
     columnStyles: {
@@ -416,125 +291,106 @@ function renderMedicinaLaboral(
       1: { cellWidth: CW * 0.25 },
       2: { cellWidth: CW * 0.5 },
     },
-    body: saneaFilas(
-      filas.map((f) => [
-        f.nombreTrabajador,
-        f.tipoSeguimiento,
-        f.observaciones || "—",
-      ])
-    ),
+    body: filas.map((f) => [
+      celdaPdf(f.nombreTrabajador),
+      celdaPdf(f.tipoSeguimiento),
+      celdaPdf(f.observaciones),
+    ]),
   });
 
-  return (doc as DocAT).lastAutoTable.finalY + 4;
+  return finTabla(doc) + 5;
 }
 
-function renderInspecciones(
-  doc: jsPDF,
-  y: number,
-  M: number,
-  CW: number,
-  PH: number,
-  FH: number,
-  informe: InformeMensual
-): number {
-  y = checkPage(doc, y, 60, PH, FH);
-  y = tituloSeccion(doc, "5. CONSOLIDADO DE INSPECCIONES", M, CW, y);
+function renderInspecciones(doc: jsPDF, y: number, informe: InformeMensual): number {
+  const CW = anchoContenido(doc);
+  y = asegurarEspacio(doc, y, 60);
+  y = tituloSeccion(doc, "5. CONSOLIDADO DE INSPECCIONES", y);
 
   // Resumen por tipo: es lo que la ARL revisa primero.
+  const filaTotal = informe.inspecciones.porTipo.length;
   autoTable(doc, {
-    ...estiloTabla(M, CW),
+    ...opcionesTabla(doc),
     startY: y,
     head: [["Tipo de inspección", "Realizadas"]],
     columnStyles: {
       0: { cellWidth: CW * 0.8 },
       1: { cellWidth: CW * 0.2, halign: "center", fontStyle: "bold" },
     },
-    body: saneaFilas([
-      ...informe.inspecciones.porTipo.map((t) => [t.etiqueta, String(t.cantidad)]),
-      ["TOTAL", String(informe.inspecciones.total)],
-    ]),
+    body: [
+      ...informe.inspecciones.porTipo.map((t) => [celdaPdf(t.etiqueta), cifra(t.cantidad)]),
+      ["TOTAL", cifra(informe.inspecciones.total)],
+    ],
     didParseCell: (data) => {
       // Última fila = total.
-      if (data.row.index === informe.inspecciones.porTipo.length) {
-        data.cell.styles.fillColor = C.GRIS_CLARO;
+      if (data.section === "body" && data.row.index === filaTotal) {
+        data.cell.styles.fillColor = RGB.GRIS_CLARO;
         data.cell.styles.fontStyle = "bold";
       }
     },
   });
 
-  y = (doc as DocAT).lastAutoTable.finalY + 4;
+  y = finTabla(doc) + 5;
 
   if (informe.inspecciones.filas.length === 0) {
-    return sinRegistros(doc, y, M, CW, "No se realizaron inspecciones en el periodo.");
+    return sinRegistros(doc, y, "No se realizaron inspecciones en el periodo.");
   }
 
-  y = checkPage(doc, y, 40, PH, FH);
+  y = asegurarEspacio(doc, y, 40);
   autoTable(doc, {
-    ...estiloTabla(M, CW),
+    ...opcionesTabla(doc),
     startY: y,
     head: [["Consecutivo", "Fecha", "Tipo", "Área", "Inspector", "Estado"]],
     columnStyles: {
-      0: { cellWidth: CW * 0.2 },
+      // El consecutivo de áreas (INSPA-LAB-20261030-7J4D) no debe partirse.
+      0: { cellWidth: CW * 0.25, fontSize: 7.5 },
       1: { cellWidth: CW * 0.11, halign: "center" },
-      2: { cellWidth: CW * 0.22 },
-      3: { cellWidth: CW * 0.15 },
+      2: { cellWidth: CW * 0.19 },
+      3: { cellWidth: CW * 0.13 },
       4: { cellWidth: CW * 0.19 },
       5: { cellWidth: CW * 0.13, halign: "center" },
     },
-    body: saneaFilas(
-      informe.inspecciones.filas.map((f) => [
-        f.consecutivo,
-        formatearFecha(f.fecha),
-        f.tipoEtiqueta,
-        f.area || "—",
-        f.inspector || "—",
-        f.estado || "—",
-      ])
-    ),
+    body: informe.inspecciones.filas.map((f) => [
+      celdaPdf(f.consecutivo),
+      fecha(f.fecha),
+      celdaPdf(f.tipoEtiqueta),
+      celdaPdf(f.area),
+      celdaPdf(f.inspector),
+      celdaPdf(f.estado),
+    ]),
   });
 
-  return (doc as DocAT).lastAutoTable.finalY + 4;
+  return finTabla(doc) + 5;
 }
 
-function renderActividades(
-  doc: jsPDF,
-  y: number,
-  M: number,
-  CW: number,
-  PH: number,
-  FH: number,
-  informe: InformeMensual
-): number {
-  y = checkPage(doc, y, 55, PH, FH);
-  y = tituloSeccion(doc, "6. ACTIVIDADES DE PROMOCIÓN Y PREVENCIÓN", M, CW, y);
+function renderActividades(doc: jsPDF, y: number, informe: InformeMensual): number {
+  const CW = anchoContenido(doc);
+  y = asegurarEspacio(doc, y, 55);
+  y = tituloSeccion(doc, "6. ACTIVIDADES DE PROMOCIÓN Y PREVENCIÓN", y);
 
   const a = informe.actividades;
   y = parrafo(
     doc,
-    `En el periodo se ejecutaron ${a.total} actividades de promoción y prevención: ` +
-      `${a.capacitaciones} capacitaciones (con ${a.totalParticipantes} asistencias registradas), ` +
-      `${a.inducciones} inducciones, ${a.reinducciones} reinducciones, ` +
-      `${a.inspecciones} inspecciones de seguridad ` +
-      `y ${a.reunionesComite} reuniones de comité.`,
-    M,
+    `En el periodo se ejecutaron ${cifra(a.total)} actividades de promoción y prevención: ` +
+      `${cifra(a.capacitaciones)} capacitaciones (con ${cifra(a.totalParticipantes)} asistencias registradas), ` +
+      `${cifra(a.inducciones)} inducciones, ${cifra(a.reinducciones)} reinducciones, ` +
+      `${cifra(a.inspecciones)} inspecciones de seguridad ` +
+      `y ${cifra(a.reunionesComite)} reuniones de comité.`,
     y,
-    CW,
-    { fs: 8.5 }
+    { tamano: 8.5 }
   );
+  y += 1;
 
   if (a.filas.length === 0) {
     return sinRegistros(
       doc,
       y,
-      M,
-      CW,
       "No se registraron actividades de promoción y prevención en el periodo."
     );
   }
 
-  y = checkPage(doc, y, 40, PH, FH);
+  y = asegurarEspacio(doc, y, 40);
   autoTable(doc, {
-    ...estiloTabla(M, CW),
+    ...opcionesTabla(doc),
     startY: y,
     head: [["Fecha", "Origen", "Actividad", "Responsable / lugar", "Particip."]],
     columnStyles: {
@@ -544,18 +400,16 @@ function renderActividades(
       3: { cellWidth: CW * 0.25 },
       4: { cellWidth: CW * 0.1, halign: "center" },
     },
-    body: saneaFilas(
-      a.filas.map((f) => [
-        formatearFecha(f.fecha),
-        f.origen,
-        f.descripcion,
-        f.responsable,
-        f.participantes === null ? "—" : String(f.participantes),
-      ])
-    ),
+    body: a.filas.map((f) => [
+      fecha(f.fecha),
+      celdaPdf(f.origen),
+      celdaPdf(f.descripcion),
+      celdaPdf(f.responsable),
+      f.participantes === null ? "-" : cifra(f.participantes),
+    ]),
   });
 
-  return (doc as DocAT).lastAutoTable.finalY + 4;
+  return finTabla(doc) + 5;
 }
 
 /**
@@ -602,46 +456,38 @@ function agruparPorFecha(
  * bajo estándares distintos (1.2.2 y 2.8.1), aunque el sistema las guarde en
  * la misma tabla de Airtable.
  */
-function renderInduccionesReinducciones(
-  doc: jsPDF,
-  y: number,
-  M: number,
-  CW: number,
-  PH: number,
-  FH: number,
-  informe: InformeMensual
-): number {
-  y = checkPage(doc, y, 50, PH, FH);
-  y = tituloSeccion(doc, "7. INDUCCIÓN Y REINDUCCIÓN EN SST", M, CW, y);
+function renderInduccionesReinducciones(doc: jsPDF, y: number, informe: InformeMensual): number {
+  const CW = anchoContenido(doc);
+  y = asegurarEspacio(doc, y, 50);
+  y = tituloSeccion(doc, "7. INDUCCIÓN Y REINDUCCIÓN EN SST", y);
 
   const bloques: { titulo: string; origen: string }[] = [
-    { titulo: "Inducción en SST ejecutada", origen: "Inducción" },
-    { titulo: "Reinducción en SST ejecutada", origen: "Reinducción" },
+    { titulo: "7.1 Inducción en SST ejecutada", origen: "Inducción" },
+    { titulo: "7.2 Reinducción en SST ejecutada", origen: "Reinducción" },
   ];
 
   for (const bloque of bloques) {
     const jornadas = agruparPorFecha(informe.actividades.filas, bloque.origen);
 
-    y = checkPage(doc, y, 30, PH, FH);
+    y = asegurarEspacio(doc, y, 30);
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(8.5);
-    doc.setTextColor(...C.NEGRO);
-    doc.text(textoSeguroPdf(bloque.titulo), M, y + 3);
-    y += 6;
+    doc.setFontSize(9);
+    doc.setTextColor(...RGB.NEGRO);
+    doc.text(textoPdf(bloque.titulo), MARGEN_X, y + 3);
+    y += 5.5;
 
     if (jornadas.length === 0) {
       y = sinRegistros(
         doc,
         y,
-        M,
-        CW,
         `No se registraron jornadas de ${bloque.origen.toLowerCase()} en el periodo.`
       );
+      y += 2;
       continue;
     }
 
     autoTable(doc, {
-      ...estiloTabla(M, CW),
+      ...opcionesTabla(doc),
       startY: y,
       head: [["Fecha", "Responsable", "N.º de trabajadores"]],
       columnStyles: {
@@ -649,16 +495,14 @@ function renderInduccionesReinducciones(
         1: { cellWidth: CW * 0.55 },
         2: { cellWidth: CW * 0.25, halign: "center" },
       },
-      body: saneaFilas(
-        jornadas.map((j) => [
-          formatearFecha(j.fecha),
-          j.responsable,
-          String(j.trabajadores),
-        ])
-      ),
+      body: jornadas.map((j) => [
+        fecha(j.fecha),
+        celdaPdf(j.responsable),
+        cifra(j.trabajadores),
+      ]),
     });
 
-    y = (doc as DocAT).lastAutoTable.finalY + 5;
+    y = finTabla(doc) + 6;
   }
 
   return y;

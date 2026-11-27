@@ -5,6 +5,7 @@
 // Consulta el consolidado del mes y descarga el PDF del formato.
 // ══════════════════════════════════════════════════════════
 
+import { nombreDescarga } from "@/shared/utils";
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ChevronLeft, Download, FileText, Loader2 } from "lucide-react";
@@ -86,7 +87,7 @@ export default function InformeMensualPage() {
       const url = URL.createObjectURL(blob);
       const enlace = document.createElement("a");
       enlace.href = url;
-      enlace.download = `Informe_Gestion_SST_${anio}-${String(mes).padStart(2, "0")}.pdf`;
+      enlace.download = nombreDescarga(res, `Informe_Gestion_SST_${anio}-${String(mes).padStart(2, "0")}.pdf`);
       document.body.appendChild(enlace);
       enlace.click();
       enlace.remove();

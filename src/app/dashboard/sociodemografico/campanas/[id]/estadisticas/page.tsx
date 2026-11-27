@@ -1,5 +1,6 @@
 "use client";
 
+import { nombreDescarga } from "@/shared/utils";
 import { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
@@ -238,7 +239,7 @@ export default function EstadisticasCampanaPage({ params }: { params: Promise<{ 
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `Informe_Sociodemografico_${campana?.nombre?.replace(/\s+/g, "_") || campanaId}.pdf`;
+      a.download = nombreDescarga(res, `Informe_Sociodemografico_${campana?.nombre?.replace(/\s+/g, "_") || campanaId}.pdf`);
       document.body.appendChild(a);
       a.click();
       a.remove();

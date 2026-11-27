@@ -1,44 +1,45 @@
 // ══════════════════════════════════════════════════════════
-// Generador PDF — Perfil Sociodemográfico
-// Formato corporativo Sirius basado en FT-SST-060
-// Patrón de diseño: Encabezado 3 columnas · Panel de datos ·
-// Secciones organizadas · Gráficos · Pie corporativo
+// Generador PDF — Perfil Sociodemográfico (FT-SST-060)
+//
+// Presentación según PRC-SST-001 v02: membrete y pie de la plantilla V02,
+// títulos de sección en negro, tablas con encabezado Azul Sirius y filas
+// alternas, porcentajes con coma decimal y fechas DD/MM/AAAA.
+// El cálculo de las estadísticas no cambió.
 // ══════════════════════════════════════════════════════════
 import { jsPDF } from "jspdf";
-import autoTable from "jspdf-autotable";
-import fs from "fs";
-import path from "path";
+import autoTable, { type CellInput } from "jspdf-autotable";
 import type { Campana, Respuesta } from "@/modules/sociodemografico/domain/entities";
+import {
+  RGB,
+  formatearFecha,
+  formatearFechaHora,
+  formatearPorcentaje,
+} from "@/lib/documentos/estandar";
+import { FORMATOS } from "@/lib/documentos/listadoMaestro";
+import {
+  MARGEN_X,
+  Y_CONTENIDO,
+  ESTILO_ETIQUETA,
+  anchoContenido,
+  aplicarMembreteYPie,
+  asegurarEspacio,
+  celdaPdf,
+  estiloResultado,
+  finTabla,
+  nuevaPagina,
+  opcionesTabla,
+  parrafo,
+  tablaDatos,
+  textoPdf,
+  tituloSeccion,
+} from "@/lib/documentos/pdf";
 
-// ── Paleta corporativa ───────────────────────────────────
-const C = {
-  VERDE:      [0, 182, 2]     as [number, number, number], // #00B602
-  AZUL:       [1, 84, 172]    as [number, number, number], // #0154AC
-  NEGRO:      [26, 26, 51]    as [number, number, number], // #1A1A33
-  BLANCO:     [255, 255, 255] as [number, number, number],
-  GRIS_CLARO: [242, 242, 242] as [number, number, number],
-  GRIS_TEXTO: [100, 100, 115] as [number, number, number],
-  VIOLETA:    [88, 28, 135]   as [number, number, number],
-  VERDE_OK:   [30, 140, 60]   as [number, number, number],
-} as const;
+const FORMATO = FORMATOS.PERFIL_SOCIODEMOGRAFICO;
 
-// ── Datos fijos de la empresa ────────────────────────────
-// TODO: migrar a variables de entorno (ver src/lib/pdf/corporativo.ts)
-// Los documentos nuevos deben usar el módulo corporativo.ts que lee de env.
-const EMPRESA    = "SIRIUS";
-const RAZON_SOCIAL = "SIRIUS REGENERATIVE SOLUTIONS S.A.S. ZOMAC.";
-const NIT        = "901.377.064-8";
-const TELEFONO   = "320 9568566";
-const CORREO     = "adm@siriusregenerative.com";
-const PLANTACION = "Barranca de Upía, km 7 vía Cabuyaro, Meta, Colombia";
-
-// ── Metadatos del formato ────────────────────────────────
-const FORMATO = {
-  codigo:       "FT-SST-060",
-  version:      "01",
-  fechaEdicion: "08/06/2024",
-  nombre:       "PERFIL SOCIODEMOGRÁFICO",
-} as const;
+// PRC-SST-001 §7.5: primera mención con la razón social completa; las
+// siguientes, «Sirius».
+const RAZON_SOCIAL = "Sirius Regenerative Solutions S.A.S. ZOMAC";
+const EMPRESA = "Sirius";
 
 // ── Etiquetas legibles ────────────────────────────────────
 const ETIQUETAS: Record<string, string> = {
@@ -95,9 +96,6 @@ function calcularEdad(fechaNacimiento: Date): number {
   return edad;
 }
 
-// ── Tipo auxiliar para jsPDF-AutoTable ───────────────────
-type DocAT = jsPDF & { lastAutoTable: { finalY: number } };
-
 interface BuildPdfOptions {
   campana: Campana;
   respuestas: Respuesta[];
@@ -130,39 +128,21 @@ export async function generarPdfPerfilSociodemografico(
   // Calcular estadísticas
   const stats = calcularEstadisticas(respuestas);
 
-  // Cargar logo desde public/
-  let logo64: string | null = options.logoBase64 ?? null;
-  if (!logo64) {
-    try {
-      const p = path.join(process.cwd(), "public", "logo.png");
-      if (fs.existsSync(p)) logo64 = fs.readFileSync(p).toString("base64");
-    } catch { /* continuar sin logo */ }
-  }
+  const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "letter", compress: true });
 
-  const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "letter" });
-  const PW = doc.internal.pageSize.getWidth();   // 215.9 mm
-  const PH = doc.internal.pageSize.getHeight();  // 279.4 mm
-  const M  = 12;
-  const CW = PW - M * 2;
-  const FH = 24; // altura reservada pie de página
+  let y = Y_CONTENIDO;
+  y = renderPanelDatos(doc, y, campana, stats);
+  y = renderResumenEjecutivo(doc, y, stats);
+  y = renderDistribucionDemografica(doc, y, stats);
+  y = renderDistribucionLaboral(doc, y, stats);
+  y = renderDistribucionMovilidad(doc, y, stats);
+  y = renderRegistroIndividual(doc, y, respuestas);
+  renderFichasIndividuales(doc, y, respuestas);
 
-  let y = M;
-
-  y = renderEncabezado(doc, y, M, CW, logo64);
-  y = renderTitulo(doc, y, M, CW, campana);
-  y = renderPanelDatos(doc, y, M, CW, campana, stats);
-  y = renderResumenEjecutivo(doc, y, M, CW, PH, FH, stats);
-  y = renderDistribucionDemografica(doc, y, M, CW, PH, FH, stats);
-  y = renderDistribucionLaboral(doc, y, M, CW, PH, FH, stats);
-  y = renderDistribucionMovilidad(doc, y, M, CW, PH, FH, stats);
-  y = renderRegistroIndividual(doc, y, M, CW, PH, FH, respuestas);
-  y = renderFichasIndividuales(doc, y, M, CW, PH, FH, respuestas);
-
-  const totalPaginas = doc.getNumberOfPages();
-  for (let p = 1; p <= totalPaginas; p++) {
-    doc.setPage(p);
-    renderPiePagina(doc, M, CW, PW, PH, p, totalPaginas, campana);
-  }
+  // La campaña va en el título del membrete: queda a la vista en cada hoja.
+  aplicarMembreteYPie(doc, FORMATO, {
+    titulo: `${FORMATO.titulo} · ${campana.nombre}`,
+  });
 
   return Buffer.from(doc.output("arraybuffer"));
 }
@@ -269,197 +249,102 @@ function calcularEstadisticas(respuestas: Respuesta[]): EstadisticasCampana {
 // LAYOUT HELPERS
 // ══════════════════════════════════════════════════════════
 
-function lh(fontSize: number): number {
-  return (fontSize / 72) * 25.4 * 1.45;
-}
-
-function checkPage(doc: jsPDF, y: number, needed: number, PH: number, FH: number): number {
-  if (y + needed > PH - FH - 4) { doc.addPage(); return 16; }
-  return y;
-}
-
-function secTitle(doc: jsPDF, titulo: string, x: number, w: number, y: number): number {
-  const top = 5;
-  doc.setFillColor(...C.AZUL);
-  doc.rect(x, y + top, w, 7.5, "F");
-  doc.setTextColor(...C.BLANCO);
+/** Subtítulo de segundo nivel (2.1, 2.2…): negrita negra, PRC-SST-001 §7.2. */
+function subtitulo(doc: jsPDF, texto: string, y: number): number {
+  y = asegurarEspacio(doc, y, 30);
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(10);
-  doc.text(titulo, x + 3, y + top + 5.4);
-  return y + top + 7.5 + 4;
+  doc.setFontSize(9);
+  doc.setTextColor(...RGB.NEGRO);
+  doc.text(textoPdf(texto), MARGEN_X, y + 3.5);
+  return y + 6;
 }
 
-function parrafo(
+/**
+ * Fecha de calendario (nacimiento, ingreso, cierre). El repositorio la crea con
+ * `new Date("YYYY-MM-DD")`, que es medianoche UTC: en Bogotá eso es el día
+ * anterior. Se toma la fecha UTC para no restar un día al imprimirla.
+ */
+function fechaCalendario(d: Date | null | undefined): string {
+  if (!d || isNaN(d.getTime())) return "-";
+  const esSoloFecha =
+    d.getUTCHours() === 0 && d.getUTCMinutes() === 0 && d.getUTCSeconds() === 0 && d.getUTCMilliseconds() === 0;
+  return formatearFecha(esSoloFecha ? d.toISOString().slice(0, 10) : d, "-");
+}
+
+/** Nota en cursiva gris auxiliar. */
+function nota(doc: jsPDF, texto: string, y: number): number {
+  return parrafo(doc, texto, y, { tamano: 8.5, estilo: "italic", color: RGB.GRIS_AUXILIAR });
+}
+
+/**
+ * Bloque etiqueta/valor de una ficha, con su título como fila de encabezado
+ * Azul Sirius (se repite si el bloque continúa en otra hoja).
+ */
+function tablaFicha(
   doc: jsPDF,
-  text: string,
-  x: number,
   y: number,
-  maxW: number,
-  opts: { fs?: number; style?: string; color?: [number, number, number]; indent?: number } = {}
+  titulo: string,
+  filas: [string, CellInput][],
+  anchoEtiqueta = 0.35
 ): number {
-  const { fs: fontSize = 9, style = "normal", color = C.NEGRO, indent = 0 } = opts;
-  doc.setFont("helvetica", style);
-  doc.setFontSize(fontSize);
-  doc.setTextColor(...color);
-  const lines = doc.splitTextToSize(text, maxW - indent) as string[];
-  doc.text(lines, x + indent, y);
-  return y + lines.length * lh(fontSize) + 3;
+  const CW = anchoContenido(doc);
+  y = asegurarEspacio(doc, y, 22);
+  autoTable(doc, {
+    ...opcionesTabla(doc, { tamano: 8.5 }),
+    startY: y,
+    head: [[{ content: textoPdf(titulo), colSpan: 2, styles: { halign: "left" } }]],
+    body: filas.map(([etiqueta, valor]) => [
+      { content: textoPdf(etiqueta), styles: ESTILO_ETIQUETA },
+      typeof valor === "string" ? celdaPdf(valor) : valor,
+    ]),
+    columnStyles: {
+      0: { cellWidth: CW * anchoEtiqueta },
+      1: { cellWidth: CW * (1 - anchoEtiqueta) },
+    },
+    // Sin franjas: aquí el fondo lo marca la etiqueta, no la fila.
+    alternateRowStyles: {},
+  });
+  return finTabla(doc) + 5;
 }
 
-function drawLogoFallback(doc: jsPDF, x: number, y: number, w: number, h: number): void {
-  doc.setFillColor(...C.VERDE);
-  doc.roundedRect(x + 3, y + 3, w - 6, h - 6, 2, 2, "F");
-  doc.setTextColor(...C.BLANCO);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(12);
-  doc.text("SIRIUS", x + w / 2, y + h / 2 + 1.5, { align: "center" });
+/** Sí/No; la respuesta desfavorable va en negrita (sin colores fuera de §7.1). */
+function siNo(valor: boolean, textoSi: string, textoNo: string, desfavorableSiNo = true): CellInput {
+  const texto = valor ? textoSi : textoNo;
+  return { content: texto, styles: estiloResultado(desfavorableSiNo ? !valor : valor) };
 }
 
 // ══════════════════════════════════════════════════════════
 // SECCIONES ESTRUCTURALES
 // ══════════════════════════════════════════════════════════
 
-function renderEncabezado(
-  doc: jsPDF, y: number, M: number, CW: number, logo64: string | null
-): number {
-  const H  = 33;
-  const cL = 40;  // col logo
-  const cC = 54;  // col código
-  const cM = CW - cL - cC;
-
-  doc.setDrawColor(...C.NEGRO);
-  doc.setLineWidth(0.4);
-  doc.rect(M, y, CW, H);
-  doc.line(M + cL,      y, M + cL,      y + H);
-  doc.line(M + cL + cM, y, M + cL + cM, y + H);
-
-  // Col 1: Logo
-  if (logo64) {
-    try {
-      doc.addImage("data:image/png;base64," + logo64, "PNG", M + 4, y + 4, cL - 8, H - 8);
-    } catch { drawLogoFallback(doc, M, y, cL, H); }
-  } else {
-    drawLogoFallback(doc, M, y, cL, H);
-  }
-
-  // Col 2: Empresa + nombre formato
-  const cx = M + cL;
-  doc.setTextColor(...C.NEGRO);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(9.5);
-  doc.text(RAZON_SOCIAL, cx + cM / 2, y + 8, { align: "center" });
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(8.5);
-  doc.text(`NIT. ${NIT}`, cx + cM / 2, y + 13.5, { align: "center" });
-  doc.setDrawColor(...C.GRIS_TEXTO);
-  doc.setLineWidth(0.15);
-  doc.line(cx + 5, y + 17, cx + cM - 5, y + 17);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(8.5);
-  doc.setTextColor(...C.AZUL);
-  doc.text("FORMATO DE PERFIL SOCIODEMOGRÁFICO", cx + cM / 2, y + 24, { align: "center" });
-
-  // Col 3: Código / versión / fecha
-  const ccx = M + cL + cM;
-  const rH  = H / 3;
-  doc.setDrawColor(...C.NEGRO);
-  doc.setLineWidth(0.3);
-  doc.line(ccx, y + rH,     ccx + cC, y + rH);
-  doc.line(ccx, y + 2 * rH, ccx + cC, y + 2 * rH);
-  doc.setTextColor(...C.NEGRO);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(7.5);
-  doc.text(`CODIGO: ${FORMATO.codigo}`,             ccx + cC / 2, y + rH / 2 + 1.5,           { align: "center" });
-  doc.setFont("helvetica", "normal");
-  doc.text(`VERSION: ${FORMATO.version}`,            ccx + cC / 2, y + rH + rH / 2 + 1.5,     { align: "center" });
-  doc.text(`FECHA EDICION: ${FORMATO.fechaEdicion}`, ccx + cC / 2, y + 2 * rH + rH / 2 + 1.5, { align: "center" });
-
-  return y + H + 3;
-}
-
-function renderTitulo(
-  doc: jsPDF, y: number, M: number, CW: number, campana: Campana
-): number {
-  doc.setFillColor(...C.NEGRO);
-  doc.rect(M, y, CW, 9.5, "F");
-  doc.setTextColor(...C.BLANCO);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(10.5);
-  doc.text(`${FORMATO.nombre} - ${campana.nombre}`.toUpperCase(), M + CW / 2, y + 6.6, { align: "center" });
-  return y + 14;
-}
-
 function renderPanelDatos(
-  doc: jsPDF, y: number, M: number, CW: number,
-  campana: Campana, stats: EstadisticasCampana
+  doc: jsPDF, y: number, campana: Campana, stats: EstadisticasCampana
 ): number {
-  const cW = CW / 2;
-  const fechaGeneracion = new Date().toLocaleDateString("es-CO", {
-    year: "numeric", month: "long", day: "numeric", timeZone: "America/Bogota",
-  });
-
-  autoTable(doc, {
-    startY: y,
-    margin: { left: M, right: M, bottom: 28 },
-    tableWidth: CW,
-    theme: "plain",
-    styles: {
-      fontSize: 8.5,
-      cellPadding: { top: 2, bottom: 2, left: 3, right: 3 },
-      lineColor: C.NEGRO, lineWidth: 0.3,
-      textColor: C.NEGRO, overflow: "linebreak",
-    },
-    columnStyles: {
-      0: { fontStyle: "bold", cellWidth: cW * 0.30, fillColor: C.GRIS_CLARO },
-      1: { fontStyle: "normal", cellWidth: cW * 0.70 },
-      2: { fontStyle: "bold", cellWidth: cW * 0.30, fillColor: C.GRIS_CLARO },
-      3: { fontStyle: "normal", cellWidth: cW * 0.70 },
-    },
-    body: [
-      ["Empresa:",      EMPRESA,                   "Campaña:",           campana.nombre],
-      ["Periodo:",      `${campana.periodo} ${campana.año}`, "Total respuestas:", `${stats.totalRespuestas} colaboradores`],
-      ["Estado:",       campana.estado,             "Fecha de cierre:",  campana.fechaCierre ? new Date(campana.fechaCierre).toLocaleDateString("es-CO", { timeZone: "America/Bogota" }) : "—"],
-      ["Generado:",     fechaGeneracion,           "Edad promedio:",    `${stats.edadPromedio} años`],
+  y = tablaDatos(
+    doc,
+    [
+      ["Empresa", RAZON_SOCIAL],
+      ["Campaña", campana.nombre],
+      ["Periodo", `${campana.periodo} ${campana.año}`],
+      ["Total respuestas", `${stats.totalRespuestas} colaboradores`],
+      ["Estado", campana.estado],
+      ["Fecha de cierre", fechaCalendario(campana.fechaCierre)],
+      ["Generado", formatearFecha(new Date(), "-")],
+      ["Edad promedio", `${stats.edadPromedio} años`],
     ],
-  });
-  return (doc as DocAT).lastAutoTable.finalY + 6;
-}
-
-function renderPiePagina(
-  doc: jsPDF, M: number, CW: number, PW: number, PH: number,
-  pagina: number, total: number, campana: Campana
-): void {
-  const y0 = PH - 22;
-  doc.setDrawColor(...C.VERDE);
-  doc.setLineWidth(0.8);
-  doc.line(M, y0, M + CW, y0);
-
-  const footerLine1 =
-    `Sirius Regenerative Solutions SAS Zomac / Nit: ${NIT} / Teléfono: ${TELEFONO} / Correo: ${CORREO}`;
-  const footerLine2 = `Plantación: ${PLANTACION}`;
-
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(6.5);
-  doc.setTextColor(...C.NEGRO);
-  doc.text(footerLine1, M + CW / 2, y0 + 4.5, { align: "center" });
-  doc.text(footerLine2, M + CW / 2, y0 + 9,   { align: "center" });
-
-  doc.setFont("helvetica", "italic");
-  doc.setFontSize(6.5);
-  doc.setTextColor(...C.GRIS_TEXTO);
-  doc.text(`Pág. ${pagina} / ${total}`, PW - M, y0 + 9, { align: "right" });
+    y,
+    { tamano: 8.5 }
+  );
+  return y + 4;
 }
 
 // ══════════════════════════════════════════════════════════
 // SECCIONES DE CONTENIDO
 // ══════════════════════════════════════════════════════════
 
-function renderResumenEjecutivo(
-  doc: jsPDF, y: number, M: number, CW: number, PH: number, FH: number,
-  stats: EstadisticasCampana
-): number {
-  y = checkPage(doc, y, 60, PH, FH);
-  y = secTitle(doc, "1. RESUMEN EJECUTIVO", M, CW, y);
+function renderResumenEjecutivo(doc: jsPDF, y: number, stats: EstadisticasCampana): number {
+  y = asegurarEspacio(doc, y, 60);
+  y = tituloSeccion(doc, "1. RESUMEN EJECUTIVO", y);
 
   y = parrafo(doc,
     `El presente perfil sociodemográfico caracteriza a la población trabajadora de ${EMPRESA}, ` +
@@ -467,548 +352,270 @@ function renderResumenEjecutivo(
     `una herramienta fundamental para el diseño e implementación de programas de prevención de riesgos ` +
     `laborales específicos, adaptados al perfil real de la organización, en cumplimiento de la ` +
     `Resolución 0312 de 2019 y los estándares del Sistema de Gestión de Seguridad y Salud en el Trabajo (SG-SST).`,
-    M, y, CW);
-
-  y += 2;
+    y);
+  y += 1;
 
   // Panel de indicadores clave
-  const indicadores = [
-    [`Total de colaboradores evaluados:`, `${stats.totalRespuestas}`],
-    [`Edad promedio de la población:`, `${stats.edadPromedio} años`],
-    [`Distribución por género:`, formatearDistribucion(stats.distribucionGenero)],
-    [`Nivel educativo predominante:`, obtenerMayoritario(stats.distribucionEscolaridad)],
-    [`Área de trabajo principal:`, obtenerMayoritario(stats.distribucionAreaTrabajo)],
-  ];
+  y = tablaFicha(doc, y, "Indicadores clave", [
+    ["Total de colaboradores evaluados", `${stats.totalRespuestas}`],
+    ["Edad promedio de la población", `${stats.edadPromedio} años`],
+    ["Distribución por género", formatearDistribucion(stats.distribucionGenero)],
+    ["Nivel educativo predominante", obtenerMayoritario(stats.distribucionEscolaridad)],
+    ["Área de trabajo principal", obtenerMayoritario(stats.distribucionAreaTrabajo)],
+  ], 0.4);
 
-  autoTable(doc, {
-    startY: y,
-    margin: { left: M, right: M, bottom: 28 },
-    tableWidth: CW,
-    theme: "plain",
-    styles: {
-      fontSize: 8.5,
-      cellPadding: { top: 2, bottom: 2, left: 3, right: 3 },
-      lineColor: C.NEGRO, lineWidth: 0.3,
-      textColor: C.NEGRO, overflow: "linebreak",
-    },
-    columnStyles: {
-      0: { fontStyle: "bold", cellWidth: CW * 0.40, fillColor: C.GRIS_CLARO },
-      1: { fontStyle: "normal", cellWidth: CW * 0.60 },
-    },
-    body: indicadores,
-  });
-
-  return (doc as DocAT).lastAutoTable.finalY + 8;
+  return y + 2;
 }
 
-function renderDistribucionDemografica(
-  doc: jsPDF, y: number, M: number, CW: number, PH: number, FH: number,
-  stats: EstadisticasCampana
-): number {
-  y = checkPage(doc, y, 80, PH, FH);
-  y = secTitle(doc, "2. CARACTERIZACIÓN DEMOGRÁFICA", M, CW, y);
+function renderDistribucionDemografica(doc: jsPDF, y: number, stats: EstadisticasCampana): number {
+  y = asegurarEspacio(doc, y, 60);
+  y = tituloSeccion(doc, "2. CARACTERIZACIÓN DEMOGRÁFICA", y);
 
-  // 2.1 Distribución por género
-  y = parrafo(doc, "2.1. Distribución por género", M, y, CW, { fs: 9, style: "bold", color: C.AZUL });
-  y = renderTablaDistribucion(doc, y, M, CW, stats.distribucionGenero, stats.totalRespuestas);
+  y = subtitulo(doc, "2.1. Distribución por género", y);
+  y = renderTablaDistribucion(doc, y, stats.distribucionGenero, stats.totalRespuestas);
 
-  // 2.2 Distribución por rangos de edad
-  y = checkPage(doc, y, 40, PH, FH);
-  y = parrafo(doc, "2.2. Distribución por rangos de edad", M, y, CW, { fs: 9, style: "bold", color: C.AZUL });
-  y = renderTablaDistribucion(doc, y, M, CW, stats.distribucionEdad, stats.totalRespuestas);
+  y = subtitulo(doc, "2.2. Distribución por rangos de edad", y);
+  y = renderTablaDistribucion(doc, y, stats.distribucionEdad, stats.totalRespuestas);
 
-  // 2.3 Estado civil
-  y = checkPage(doc, y, 40, PH, FH);
-  y = parrafo(doc, "2.3. Estado civil", M, y, CW, { fs: 9, style: "bold", color: C.AZUL });
-  y = renderTablaDistribucion(doc, y, M, CW, stats.distribucionEstadoCivil, stats.totalRespuestas);
+  y = subtitulo(doc, "2.3. Estado civil", y);
+  y = renderTablaDistribucion(doc, y, stats.distribucionEstadoCivil, stats.totalRespuestas);
 
-  // 2.4 Estrato socioeconómico
-  y = checkPage(doc, y, 40, PH, FH);
-  y = parrafo(doc, "2.4. Estrato socioeconómico", M, y, CW, { fs: 9, style: "bold", color: C.AZUL });
-  y = renderTablaDistribucion(doc, y, M, CW, stats.distribucionEstrato, stats.totalRespuestas);
+  y = subtitulo(doc, "2.4. Estrato socioeconómico", y);
+  y = renderTablaDistribucion(doc, y, stats.distribucionEstrato, stats.totalRespuestas);
 
   return y + 4;
 }
 
-function renderDistribucionLaboral(
-  doc: jsPDF, y: number, M: number, CW: number, PH: number, FH: number,
-  stats: EstadisticasCampana
-): number {
-  y = checkPage(doc, y, 80, PH, FH);
-  y = secTitle(doc, "3. CARACTERIZACIÓN LABORAL", M, CW, y);
+function renderDistribucionLaboral(doc: jsPDF, y: number, stats: EstadisticasCampana): number {
+  y = asegurarEspacio(doc, y, 60);
+  y = tituloSeccion(doc, "3. CARACTERIZACIÓN LABORAL", y);
 
-  // 3.1 Nivel de escolaridad
-  y = parrafo(doc, "3.1. Nivel de escolaridad", M, y, CW, { fs: 9, style: "bold", color: C.AZUL });
-  y = renderTablaDistribucion(doc, y, M, CW, stats.distribucionEscolaridad, stats.totalRespuestas);
+  y = subtitulo(doc, "3.1. Nivel de escolaridad", y);
+  y = renderTablaDistribucion(doc, y, stats.distribucionEscolaridad, stats.totalRespuestas);
 
-  // 3.2 Distribución por área de trabajo
-  y = checkPage(doc, y, 40, PH, FH);
-  y = parrafo(doc, "3.2. Distribución por área de trabajo", M, y, CW, { fs: 9, style: "bold", color: C.AZUL });
-  y = renderTablaDistribucion(doc, y, M, CW, stats.distribucionAreaTrabajo, stats.totalRespuestas);
+  y = subtitulo(doc, "3.2. Distribución por área de trabajo", y);
+  y = renderTablaDistribucion(doc, y, stats.distribucionAreaTrabajo, stats.totalRespuestas);
 
-  // 3.3 Tipo de contrato
-  y = checkPage(doc, y, 40, PH, FH);
-  y = parrafo(doc, "3.3. Tipo de contrato", M, y, CW, { fs: 9, style: "bold", color: C.AZUL });
-  y = renderTablaDistribucion(doc, y, M, CW, stats.distribucionTipoContrato, stats.totalRespuestas);
+  y = subtitulo(doc, "3.3. Tipo de contrato", y);
+  y = renderTablaDistribucion(doc, y, stats.distribucionTipoContrato, stats.totalRespuestas);
 
   return y + 4;
 }
 
-function renderDistribucionMovilidad(
-  doc: jsPDF, y: number, M: number, CW: number, PH: number, FH: number,
-  stats: EstadisticasCampana
-): number {
-  y = checkPage(doc, y, 60, PH, FH);
-  y = secTitle(doc, "4. MOVILIDAD Y DESPLAZAMIENTO", M, CW, y);
+function renderDistribucionMovilidad(doc: jsPDF, y: number, stats: EstadisticasCampana): number {
+  y = asegurarEspacio(doc, y, 60);
+  y = tituloSeccion(doc, "4. MOVILIDAD Y DESPLAZAMIENTO", y);
 
-  y = parrafo(doc,
+  y = nota(doc,
     "El análisis de la movilidad permite identificar factores de riesgo asociados al desplazamiento " +
     "casa-trabajo, fundamentales para el diseño de estrategias de prevención de accidentes in itinere.",
-    M, y, CW, { fs: 8.5, style: "italic", color: C.GRIS_TEXTO });
+    y);
 
-  // 4.1 Medio de transporte principal
-  y = parrafo(doc, "4.1. Medio de transporte principal", M, y, CW, { fs: 9, style: "bold", color: C.AZUL });
-  y = renderTablaDistribucion(doc, y, M, CW, stats.distribucionMedioTransporte, stats.totalRespuestas);
+  y = subtitulo(doc, "4.1. Medio de transporte principal", y);
+  y = renderTablaDistribucion(doc, y, stats.distribucionMedioTransporte, stats.totalRespuestas);
 
-  // 4.2 Tiempo de desplazamiento
-  y = checkPage(doc, y, 40, PH, FH);
-  y = parrafo(doc, "4.2. Tiempo de desplazamiento (ida)", M, y, CW, { fs: 9, style: "bold", color: C.AZUL });
-  y = renderTablaDistribucion(doc, y, M, CW, stats.distribucionTiempoDesplazamiento, stats.totalRespuestas);
+  y = subtitulo(doc, "4.2. Tiempo de desplazamiento (ida)", y);
+  y = renderTablaDistribucion(doc, y, stats.distribucionTiempoDesplazamiento, stats.totalRespuestas);
 
   return y + 4;
 }
 
-function renderRegistroIndividual(
-  doc: jsPDF, y: number, M: number, CW: number, PH: number, FH: number,
-  respuestas: Respuesta[]
-): number {
-  y = checkPage(doc, y, 60, PH, FH);
-  y = secTitle(doc, "5. REGISTRO INDIVIDUAL DE COLABORADORES", M, CW, y);
+function renderRegistroIndividual(doc: jsPDF, y: number, respuestas: Respuesta[]): number {
+  y = asegurarEspacio(doc, y, 60);
+  y = tituloSeccion(doc, "5. REGISTRO INDIVIDUAL DE COLABORADORES", y);
 
-  y = parrafo(doc,
+  y = nota(doc,
     "A continuación se presenta el registro detallado de cada colaborador evaluado, conforme a la " +
     "Resolución 2346 de 2007 sobre evaluaciones médicas ocupacionales y el manejo de información confidencial.",
-    M, y, CW, { fs: 8.5, style: "italic", color: C.GRIS_TEXTO });
+    y);
 
   // Tabla resumen
   const datosTabla = respuestas.map((r, index) => [
     (index + 1).toString(),
-    r.nombreCompleto,
+    celdaPdf(r.nombreCompleto),
     calcularEdad(r.fechaNacimiento).toString(),
-    etiqueta(r.genero),
-    etiqueta(r.estadoCivil),
-    r.municipioResidencia,
-    r.estrato,
-    etiqueta(r.escolaridad),
-    etiqueta(r.areaTrabajo),
-    r.cargo,
+    celdaPdf(etiqueta(r.genero)),
+    celdaPdf(etiqueta(r.estadoCivil)),
+    celdaPdf(r.municipioResidencia),
+    celdaPdf(r.estrato),
+    celdaPdf(etiqueta(r.escolaridad)),
+    celdaPdf(etiqueta(r.areaTrabajo)),
+    celdaPdf(r.cargo),
   ]);
 
   autoTable(doc, {
+    ...opcionesTabla(doc, { tamano: 7.5 }),
     startY: y,
-    margin: { left: M, right: M, bottom: 28 },
-    tableWidth: CW,
-    theme: "grid",
-    styles: {
-      fontSize: 7.5,
-      cellPadding: 1.5,
-      textColor: C.NEGRO,
-      lineColor: C.NEGRO,
-      lineWidth: 0.2,
-    },
-    headStyles: {
-      fillColor: C.AZUL,
-      textColor: C.BLANCO,
-      fontStyle: "bold",
-      halign: "center",
-      fontSize: 7.5,
-    },
     columnStyles: {
       0: { cellWidth: 8, halign: "center" },
-      1: { cellWidth: 32 },
+      1: { cellWidth: 31 },
       2: { cellWidth: 10, halign: "center" },
       3: { cellWidth: 16, halign: "center" },
-      4: { cellWidth: 18, halign: "center" },
-      5: { cellWidth: 24 },
-      6: { cellWidth: 10, halign: "center" },
-      7: { cellWidth: 20 },
+      4: { cellWidth: 17, halign: "center" },
+      5: { cellWidth: 22 },
+      6: { cellWidth: 11, halign: "center" },
+      7: { cellWidth: 28 },
       8: { cellWidth: 18 },
-      9: { cellWidth: 24 },
+      9: { cellWidth: 24.9 },
     },
-    head: [["#", "Nombre Completo", "Edad", "Género", "Estado Civil", "Municipio", "Estrato", "Escolaridad", "Área", "Cargo"]],
+    head: [["N.º", "Nombre completo", "Edad", "Género", "Estado civil", "Municipio", "Estrato", "Escolaridad", "Área", "Cargo"]],
     body: datosTabla,
   });
 
-  return (doc as DocAT).lastAutoTable.finalY + 8;
+  return finTabla(doc) + 8;
 }
 
-function renderFichasIndividuales(
-  doc: jsPDF, y: number, M: number, CW: number, PH: number, FH: number,
-  respuestas: Respuesta[]
-): number {
-  y = checkPage(doc, y, 60, PH, FH);
-  y = secTitle(doc, "6. FICHAS INDIVIDUALES DETALLADAS", M, CW, y);
+function renderFichasIndividuales(doc: jsPDF, y: number, respuestas: Respuesta[]): number {
+  y = asegurarEspacio(doc, y, 40);
+  y = tituloSeccion(doc, "6. FICHAS INDIVIDUALES DETALLADAS", y);
 
-  y = parrafo(doc,
+  y = nota(doc,
     "A continuación se presenta la información detallada y completa de cada colaborador evaluado, " +
     "incluyendo datos demográficos, laborales, de salud, hábitos y movilidad. Esta información es " +
     "confidencial y de uso exclusivo para el diseño de programas de prevención en el marco del SG-SST.",
-    M, y, CW, { fs: 8.5, style: "italic", color: C.GRIS_TEXTO });
+    y);
 
   respuestas.forEach((resp, index) => {
     // Nueva página para cada colaborador
-    doc.addPage();
-    y = 16;
+    y = nuevaPagina(doc);
 
-    // ═══════════════════════════════════════════════════════
-    // ENCABEZADO DE FICHA
-    // ═══════════════════════════════════════════════════════
-    doc.setFillColor(...C.AZUL);
-    doc.rect(M, y, CW, 9, "F");
-    doc.setTextColor(...C.BLANCO);
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(11);
-    doc.text(`FICHA ${index + 1} / ${respuestas.length}: ${resp.nombreCompleto.toUpperCase()}`, M + 3, y + 6.2);
-    y += 13;
+    // Encabezado de la ficha
+    y = tituloSeccion(
+      doc,
+      `Ficha ${index + 1} de ${respuestas.length}: ${resp.nombreCompleto.toUpperCase()}`,
+      y,
+      { tamano: 10.5 }
+    );
+    y += 1;
 
-    // ═══════════════════════════════════════════════════════
-    // SECCIÓN 1: DATOS PERSONALES
-    // ═══════════════════════════════════════════════════════
-    y = renderSubtitulo(doc, "1. DATOS PERSONALES", M, CW, y);
+    // 1. Datos personales
+    y = tablaFicha(doc, y, "1. DATOS PERSONALES", [
+      ["Nombre completo", resp.nombreCompleto],
+      ["Número de documento", resp.numeroDocumento],
+      ["Fecha de nacimiento", fechaCalendario(resp.fechaNacimiento)],
+      ["Edad", `${calcularEdad(resp.fechaNacimiento)} años`],
+      ["Género", etiqueta(resp.genero)],
+      ["Estado civil", etiqueta(resp.estadoCivil)],
+    ]);
 
-    autoTable(doc, {
-      startY: y,
-      margin: { left: M, right: M, bottom: 28 },
-      tableWidth: CW,
-      theme: "plain",
-      styles: {
-        fontSize: 8.5,
-        cellPadding: { top: 2, bottom: 2, left: 3, right: 3 },
-        lineColor: C.NEGRO, lineWidth: 0.2,
-        textColor: C.NEGRO, overflow: "linebreak",
-      },
-      columnStyles: {
-        0: { fontStyle: "bold", cellWidth: CW * 0.30, fillColor: C.GRIS_CLARO },
-        1: { fontStyle: "normal", cellWidth: CW * 0.70 },
-      },
-      body: [
-        ["Nombre completo:", resp.nombreCompleto],
-        ["Número de documento:", resp.numeroDocumento],
-        ["Fecha de nacimiento:", formatearFecha(resp.fechaNacimiento)],
-        ["Edad:", `${calcularEdad(resp.fechaNacimiento)} años`],
-        ["Género:", etiqueta(resp.genero)],
-        ["Estado civil:", etiqueta(resp.estadoCivil)],
-      ],
-    });
-    y = (doc as DocAT).lastAutoTable.finalY + 6;
+    // 2. Vivienda y situación socioeconómica
+    y = tablaFicha(doc, y, "2. VIVIENDA Y SITUACIÓN SOCIOECONÓMICA", [
+      ["Municipio de residencia", resp.municipioResidencia],
+      ["Estrato socioeconómico", resp.estrato ? `Estrato ${resp.estrato}` : ""],
+      ["Tipo de vivienda", etiqueta(resp.tipoVivienda)],
+      ["Personas a cargo", etiqueta(resp.personasACargo)],
+    ]);
 
-    // ═══════════════════════════════════════════════════════
-    // SECCIÓN 2: VIVIENDA Y SITUACIÓN SOCIOECONÓMICA
-    // ═══════════════════════════════════════════════════════
-    y = renderSubtitulo(doc, "2. VIVIENDA Y SITUACIÓN SOCIOECONÓMICA", M, CW, y);
-
-    autoTable(doc, {
-      startY: y,
-      margin: { left: M, right: M, bottom: 28 },
-      tableWidth: CW,
-      theme: "plain",
-      styles: {
-        fontSize: 8.5,
-        cellPadding: { top: 2, bottom: 2, left: 3, right: 3 },
-        lineColor: C.NEGRO, lineWidth: 0.2,
-        textColor: C.NEGRO, overflow: "linebreak",
-      },
-      columnStyles: {
-        0: { fontStyle: "bold", cellWidth: CW * 0.30, fillColor: C.GRIS_CLARO },
-        1: { fontStyle: "normal", cellWidth: CW * 0.70 },
-      },
-      body: [
-        ["Municipio de residencia:", resp.municipioResidencia],
-        ["Estrato socioeconómico:", `Estrato ${resp.estrato}`],
-        ["Tipo de vivienda:", etiqueta(resp.tipoVivienda)],
-        ["Personas a cargo:", etiqueta(resp.personasACargo)],
-      ],
-    });
-    y = (doc as DocAT).lastAutoTable.finalY + 6;
-
-    // ═══════════════════════════════════════════════════════
-    // SECCIÓN 3: EDUCACIÓN Y FORMACIÓN
-    // ═══════════════════════════════════════════════════════
-    y = renderSubtitulo(doc, "3. EDUCACIÓN Y FORMACIÓN", M, CW, y);
-
-    const datosEducacion: Array<[string, string]> = [
-      ["Nivel de escolaridad:", etiqueta(resp.escolaridad)],
-      ["¿Estudia actualmente?:", resp.estudiandoActualmente ? "Sí" : "No"],
+    // 3. Educación y formación
+    const datosEducacion: [string, CellInput][] = [
+      ["Nivel de escolaridad", etiqueta(resp.escolaridad)],
+      ["¿Estudia actualmente?", resp.estudiandoActualmente ? "Sí" : "No"],
     ];
-
     if (resp.estudiandoActualmente && resp.carreraActual) {
-      datosEducacion.push(["Programa que cursa:", resp.carreraActual]);
+      datosEducacion.push(["Programa que cursa", resp.carreraActual]);
     }
+    y = tablaFicha(doc, y, "3. EDUCACIÓN Y FORMACIÓN", datosEducacion);
 
-    autoTable(doc, {
-      startY: y,
-      margin: { left: M, right: M, bottom: 28 },
-      tableWidth: CW,
-      theme: "plain",
-      styles: {
-        fontSize: 8.5,
-        cellPadding: { top: 2, bottom: 2, left: 3, right: 3 },
-        lineColor: C.NEGRO, lineWidth: 0.2,
-        textColor: C.NEGRO, overflow: "linebreak",
-      },
-      columnStyles: {
-        0: { fontStyle: "bold", cellWidth: CW * 0.30, fillColor: C.GRIS_CLARO },
-        1: { fontStyle: "normal", cellWidth: CW * 0.70 },
-      },
-      body: datosEducacion,
-    });
-    y = (doc as DocAT).lastAutoTable.finalY + 6;
-
-    // ═══════════════════════════════════════════════════════
-    // SECCIÓN 4: INFORMACIÓN LABORAL
-    // ═══════════════════════════════════════════════════════
-    y = renderSubtitulo(doc, "4. INFORMACIÓN LABORAL", M, CW, y);
-
-    const datosLaborales: Array<[string, string]> = [
-      ["Área de trabajo:", etiqueta(resp.areaTrabajo)],
-      ["Cargo:", resp.cargo],
-      ["Tipo de contrato:", etiqueta(resp.tipoContrato)],
-      ["Fecha de ingreso a Sirius:", formatearFecha(resp.fechaIngresoSirius)],
-      ["Jornada/turno de trabajo:", etiqueta(resp.turnoTrabajo)],
-      ["¿Tiene otro empleo?:", resp.otroEmpleo ? "Sí" : "No"],
+    // 4. Información laboral
+    const datosLaborales: [string, CellInput][] = [
+      ["Área de trabajo", etiqueta(resp.areaTrabajo)],
+      ["Cargo", resp.cargo],
+      ["Tipo de contrato", etiqueta(resp.tipoContrato)],
+      ["Fecha de ingreso a Sirius", fechaCalendario(resp.fechaIngresoSirius)],
+      ["Jornada/turno de trabajo", etiqueta(resp.turnoTrabajo)],
+      ["¿Tiene otro empleo?", resp.otroEmpleo ? "Sí" : "No"],
     ];
-
     if (resp.otroEmpleo && resp.descripcionOtroEmpleo) {
-      datosLaborales.push(["Descripción del otro empleo:", resp.descripcionOtroEmpleo]);
+      datosLaborales.push(["Descripción del otro empleo", resp.descripcionOtroEmpleo]);
     }
+    y = tablaFicha(doc, y, "4. INFORMACIÓN LABORAL", datosLaborales);
 
-    autoTable(doc, {
-      startY: y,
-      margin: { left: M, right: M, bottom: 28 },
-      tableWidth: CW,
-      theme: "plain",
-      styles: {
-        fontSize: 8.5,
-        cellPadding: { top: 2, bottom: 2, left: 3, right: 3 },
-        lineColor: C.NEGRO, lineWidth: 0.2,
-        textColor: C.NEGRO, overflow: "linebreak",
-      },
-      columnStyles: {
-        0: { fontStyle: "bold", cellWidth: CW * 0.30, fillColor: C.GRIS_CLARO },
-        1: { fontStyle: "normal", cellWidth: CW * 0.70 },
-      },
-      body: datosLaborales,
-    });
-    y = (doc as DocAT).lastAutoTable.finalY + 6;
-
-    // ═══════════════════════════════════════════════════════
-    // SECCIÓN 5: CONDICIONES DE SALUD
-    // ═══════════════════════════════════════════════════════
-    y = renderSubtitulo(doc, "5. CONDICIONES DE SALUD", M, CW, y);
-
-    const datosSalud: Array<[string, string]> = [
-      ["¿Enfermedad crónica diagnosticada?:", resp.enfermedadCronica ? "Sí" : "No"],
+    // 5. Condiciones de salud
+    const datosSalud: [string, CellInput][] = [
+      ["¿Enfermedad crónica diagnosticada?", resp.enfermedadCronica ? "Sí" : "No"],
     ];
     if (resp.enfermedadCronica && resp.cualEnfermedadCronica) {
-      datosSalud.push(["Enfermedad(es) crónica(s):", resp.cualEnfermedadCronica]);
+      datosSalud.push(["Enfermedad(es) crónica(s)", resp.cualEnfermedadCronica]);
     }
-
-    datosSalud.push(["¿Tiene alguna discapacidad?:", resp.discapacidad ? "Sí" : "No"]);
+    datosSalud.push(["¿Tiene alguna discapacidad?", resp.discapacidad ? "Sí" : "No"]);
     if (resp.discapacidad && resp.cualDiscapacidad) {
-      datosSalud.push(["Tipo de discapacidad:", resp.cualDiscapacidad]);
+      datosSalud.push(["Tipo de discapacidad", resp.cualDiscapacidad]);
     }
-
-    datosSalud.push(["¿Tratamiento médico actual?:", resp.tratamientoMedico ? "Sí" : "No"]);
+    datosSalud.push(["¿Tratamiento médico actual?", resp.tratamientoMedico ? "Sí" : "No"]);
     if (resp.tratamientoMedico && resp.descripcionTratamiento) {
-      datosSalud.push(["Descripción del tratamiento:", resp.descripcionTratamiento]);
+      datosSalud.push(["Descripción del tratamiento", resp.descripcionTratamiento]);
     }
-
-    datosSalud.push(["¿Accidentes de trabajo previos?:", resp.accidentesTrabajoPrevios ? "Sí" : "No"]);
+    datosSalud.push(["¿Accidentes de trabajo previos?", resp.accidentesTrabajoPrevios ? "Sí" : "No"]);
     if (resp.accidentesTrabajoPrevios && resp.descripcionAccidentes) {
-      datosSalud.push(["Descripción de accidentes:", resp.descripcionAccidentes]);
+      datosSalud.push(["Descripción de accidentes", resp.descripcionAccidentes]);
     }
-
-    datosSalud.push(["¿Enfermedad laboral diagnosticada?:", resp.enfermedadLaboralPrevia ? "Sí" : "No"]);
+    datosSalud.push(["¿Enfermedad laboral diagnosticada?", resp.enfermedadLaboralPrevia ? "Sí" : "No"]);
     if (resp.enfermedadLaboralPrevia && resp.descripcionEnfLaboral) {
-      datosSalud.push(["Descripción enfermedad laboral:", resp.descripcionEnfLaboral]);
+      datosSalud.push(["Descripción enfermedad laboral", resp.descripcionEnfLaboral]);
     }
+    y = tablaFicha(doc, y, "5. CONDICIONES DE SALUD", datosSalud);
 
-    autoTable(doc, {
-      startY: y,
-      margin: { left: M, right: M, bottom: 28 },
-      tableWidth: CW,
-      theme: "plain",
-      styles: {
-        fontSize: 8.5,
-        cellPadding: { top: 2, bottom: 2, left: 3, right: 3 },
-        lineColor: C.NEGRO, lineWidth: 0.2,
-        textColor: C.NEGRO, overflow: "linebreak",
-      },
-      columnStyles: {
-        0: { fontStyle: "bold", cellWidth: CW * 0.30, fillColor: C.GRIS_CLARO },
-        1: { fontStyle: "normal", cellWidth: CW * 0.70 },
-      },
-      body: datosSalud,
-    });
-    y = (doc as DocAT).lastAutoTable.finalY + 6;
-
-    // ═══════════════════════════════════════════════════════
-    // SECCIÓN 6: HÁBITOS Y ESTILO DE VIDA
-    // ═══════════════════════════════════════════════════════
-    y = renderSubtitulo(doc, "6. HÁBITOS Y ESTILO DE VIDA", M, CW, y);
-
-    const datosHabitos: Array<[string, string]> = [
-      ["¿Fuma?:", etiqueta(resp.fuma)],
-      ["Consumo de alcohol:", etiqueta(resp.alcohol)],
-      ["¿Practica deporte?:", resp.practicaDeporte ? "Sí" : "No"],
+    // 6. Hábitos y estilo de vida
+    const datosHabitos: [string, CellInput][] = [
+      ["¿Fuma?", etiqueta(resp.fuma)],
+      ["Consumo de alcohol", etiqueta(resp.alcohol)],
+      ["¿Practica deporte?", resp.practicaDeporte ? "Sí" : "No"],
     ];
-
     if (resp.practicaDeporte && resp.cualDeporte) {
-      datosHabitos.push(["Deporte(s) que practica:", resp.cualDeporte]);
+      datosHabitos.push(["Deporte(s) que practica", resp.cualDeporte]);
     }
-
-    const actividadesTL = resp.tiempoLibre.map(t => etiqueta(t)).join(", ");
-    datosHabitos.push(["Actividades en tiempo libre:", actividadesTL]);
-
+    datosHabitos.push([
+      "Actividades en tiempo libre",
+      resp.tiempoLibre.map((t) => etiqueta(t)).join(", "),
+    ]);
     if (resp.tiempoLibre.includes("Otro") && resp.descripcionOtroTiempoLibre) {
-      datosHabitos.push(["Otra actividad especificada:", resp.descripcionOtroTiempoLibre]);
+      datosHabitos.push(["Otra actividad especificada", resp.descripcionOtroTiempoLibre]);
     }
+    y = tablaFicha(doc, y, "6. HÁBITOS Y ESTILO DE VIDA", datosHabitos);
 
-    autoTable(doc, {
-      startY: y,
-      margin: { left: M, right: M, bottom: 28 },
-      tableWidth: CW,
-      theme: "plain",
-      styles: {
-        fontSize: 8.5,
-        cellPadding: { top: 2, bottom: 2, left: 3, right: 3 },
-        lineColor: C.NEGRO, lineWidth: 0.2,
-        textColor: C.NEGRO, overflow: "linebreak",
-      },
-      columnStyles: {
-        0: { fontStyle: "bold", cellWidth: CW * 0.30, fillColor: C.GRIS_CLARO },
-        1: { fontStyle: "normal", cellWidth: CW * 0.70 },
-      },
-      body: datosHabitos,
-    });
-    y = (doc as DocAT).lastAutoTable.finalY + 6;
+    // 7. Transporte y movilidad
+    y = tablaFicha(doc, y, "7. TRANSPORTE Y MOVILIDAD", [
+      ["Medio de transporte principal", etiqueta(resp.medioTransporte)],
+      ["Tiempo de desplazamiento (ida)", etiqueta(resp.tiempoDesplazamiento)],
+    ]);
 
-    // ═══════════════════════════════════════════════════════
-    // SECCIÓN 7: TRANSPORTE Y MOVILIDAD
-    // ═══════════════════════════════════════════════════════
-    y = renderSubtitulo(doc, "7. TRANSPORTE Y MOVILIDAD", M, CW, y);
-
-    autoTable(doc, {
-      startY: y,
-      margin: { left: M, right: M, bottom: 28 },
-      tableWidth: CW,
-      theme: "plain",
-      styles: {
-        fontSize: 8.5,
-        cellPadding: { top: 2, bottom: 2, left: 3, right: 3 },
-        lineColor: C.NEGRO, lineWidth: 0.2,
-        textColor: C.NEGRO, overflow: "linebreak",
-      },
-      columnStyles: {
-        0: { fontStyle: "bold", cellWidth: CW * 0.30, fillColor: C.GRIS_CLARO },
-        1: { fontStyle: "normal", cellWidth: CW * 0.70 },
-      },
-      body: [
-        ["Medio de transporte principal:", etiqueta(resp.medioTransporte)],
-        ["Tiempo de desplazamiento (ida):", etiqueta(resp.tiempoDesplazamiento)],
+    // 8. Consentimiento y declaraciones
+    y = tablaFicha(doc, y, "8. CONSENTIMIENTO Y DECLARACIONES", [
+      [
+        "Acepta política de tratamiento de datos personales (Ley 1581 de 2012)",
+        siNo(resp.aceptaPoliticaDatos, "Aceptado", "No aceptado"),
       ],
-    });
-    y = (doc as DocAT).lastAutoTable.finalY + 6;
-
-    // ═══════════════════════════════════════════════════════
-    // SECCIÓN 8: CONSENTIMIENTO Y DECLARACIONES
-    // ═══════════════════════════════════════════════════════
-    y = renderSubtitulo(doc, "8. CONSENTIMIENTO Y DECLARACIONES", M, CW, y);
-
-    autoTable(doc, {
-      startY: y,
-      margin: { left: M, right: M, bottom: 28 },
-      tableWidth: CW,
-      theme: "plain",
-      styles: {
-        fontSize: 8.5,
-        cellPadding: { top: 2, bottom: 2, left: 3, right: 3 },
-        lineColor: C.NEGRO, lineWidth: 0.2,
-        textColor: C.NEGRO, overflow: "linebreak",
-      },
-      columnStyles: {
-        0: { fontStyle: "bold", cellWidth: CW * 0.50, fillColor: C.GRIS_CLARO },
-        1: { fontStyle: "normal", cellWidth: CW * 0.50, halign: "center" },
-      },
-      body: [
-        ["Acepta política de tratamiento de datos personales (Ley 1581/2012):", resp.aceptaPoliticaDatos ? "✓ Aceptado" : "✗ No aceptado"],
-        ["Declara que la información es veraz y completa:", resp.firmaVeracidad ? "✓ Declarado" : "✗ No declarado"],
-        ["Fecha de respuesta:", resp.createdTime ? formatearFechaHora(resp.createdTime) : "—"],
+      [
+        "Declara que la información es veraz y completa",
+        siNo(resp.firmaVeracidad, "Declarado", "No declarado"),
       ],
-    });
-    y = (doc as DocAT).lastAutoTable.finalY + 6;
+      ["Fecha de respuesta", formatearFechaHora(resp.createdTime, "-")],
+    ], 0.5);
 
     // Nota de confidencialidad al final de cada ficha
-    y = checkPage(doc, y, 20, PH, FH);
-    doc.setFillColor(...C.GRIS_CLARO);
-    doc.rect(M, y, CW, 14, "F");
-    doc.setTextColor(...C.GRIS_TEXTO);
+    const CW = anchoContenido(doc);
     doc.setFont("helvetica", "italic");
     doc.setFontSize(7.5);
     const textoConf = doc.splitTextToSize(
-      "CONFIDENCIAL: Esta información es de carácter privado y está protegida por la Ley 1581 de 2012 (Habeas Data). " +
-      "Su uso está restringido exclusivamente para fines del Sistema de Gestión de Seguridad y Salud en el Trabajo (SG-SST) " +
-      "de Sirius Regenerative Solutions S.A.S. Prohibida su divulgación a terceros no autorizados.",
+      textoPdf(
+        "CONFIDENCIAL: Esta información es de carácter privado y está protegida por la Ley 1581 de 2012 (Habeas Data). " +
+        "Su uso está restringido exclusivamente para fines del Sistema de Gestión de Seguridad y Salud en el Trabajo (SG-SST) " +
+        "de Sirius Regenerative Solutions S.A.S. ZOMAC. Prohibida su divulgación a terceros no autorizados."
+      ),
       CW - 6
     ) as string[];
-    doc.text(textoConf, M + 3, y + 4);
+    const altoConf = textoConf.length * 3.4 + 4;
+    y = asegurarEspacio(doc, y, altoConf);
+    doc.setFillColor(...RGB.AZUL_FILA_PAR);
+    doc.setDrawColor(...RGB.GRIS_CLARO);
+    doc.setLineWidth(0.2);
+    doc.rect(MARGEN_X, y, CW, altoConf, "FD");
+    doc.setTextColor(...RGB.GRIS_AUXILIAR);
+    doc.text(textoConf, MARGEN_X + 3, y + 4.4);
+    y += altoConf;
   });
 
   return y;
-}
-
-// ══════════════════════════════════════════════════════════
-// HELPERS ADICIONALES
-// ══════════════════════════════════════════════════════════
-
-function renderSubtitulo(doc: jsPDF, titulo: string, x: number, w: number, y: number): number {
-  doc.setFillColor(...C.VERDE);
-  doc.rect(x, y, w, 6.5, "F");
-  doc.setTextColor(...C.BLANCO);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(9);
-  doc.text(titulo, x + 3, y + 4.5);
-  return y + 6.5 + 3;
-}
-
-function formatearFecha(fecha: Date): string {
-  if (!fecha) return "—";
-  try {
-    return new Date(fecha).toLocaleDateString("es-CO", {
-      timeZone: "America/Bogota",
-      year: "numeric",
-      month: "long",
-      day: "2-digit",
-    });
-  } catch {
-    return "—";
-  }
-}
-
-function formatearFechaHora(fecha: Date): string {
-  if (!fecha) return "—";
-  try {
-    return new Date(fecha).toLocaleString("es-CO", {
-      timeZone: "America/Bogota",
-      year: "numeric",
-      month: "long",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-  } catch {
-    return "—";
-  }
 }
 
 // ══════════════════════════════════════════════════════════
@@ -1016,7 +623,7 @@ function formatearFechaHora(fecha: Date): string {
 // ══════════════════════════════════════════════════════════
 
 function renderTablaDistribucion(
-  doc: jsPDF, y: number, M: number, CW: number,
+  doc: jsPDF, y: number,
   distribucion: Record<string, number>, total: number
 ): number {
   const entradas = Object.entries(distribucion)
@@ -1024,43 +631,27 @@ function renderTablaDistribucion(
     .sort((a, b) => b[1] - a[1]);
 
   if (entradas.length === 0) {
-    return parrafo(doc, "Sin datos registrados.", M, y, CW, { style: "italic", color: C.GRIS_TEXTO });
+    return nota(doc, "Sin datos registrados.", y);
   }
 
-  const datosTabla = entradas.map(([clave, valor]) => {
-    const pct = Math.round((valor / total) * 100);
-    return [etiqueta(clave), valor.toString(), `${pct}%`];
-  });
-
+  const CW = anchoContenido(doc);
   autoTable(doc, {
+    ...opcionesTabla(doc, { tamano: 8.5 }),
     startY: y,
-    margin: { left: M, right: M, bottom: 28 },
-    tableWidth: CW,
-    theme: "striped",
-    styles: {
-      fontSize: 8.5,
-      cellPadding: 2,
-      lineColor: C.NEGRO,
-      lineWidth: 0.2,
-      textColor: C.NEGRO,
-    },
-    headStyles: {
-      fillColor: C.VERDE,
-      textColor: C.BLANCO,
-      fontStyle: "bold",
-      halign: "center",
-    },
-    alternateRowStyles: { fillColor: C.GRIS_CLARO },
     columnStyles: {
       0: { cellWidth: CW * 0.60 },
       1: { cellWidth: CW * 0.20, halign: "center" },
       2: { cellWidth: CW * 0.20, halign: "center", fontStyle: "bold" },
     },
     head: [["Categoría", "Cantidad", "Porcentaje"]],
-    body: datosTabla,
+    body: entradas.map(([clave, valor]) => [
+      celdaPdf(etiqueta(clave)),
+      valor.toString(),
+      formatearPorcentaje((valor / total) * 100, 1, "-"),
+    ]),
   });
 
-  return (doc as DocAT).lastAutoTable.finalY + 4;
+  return finTabla(doc) + 5;
 }
 
 // ══════════════════════════════════════════════════════════
@@ -1078,6 +669,5 @@ function obtenerMayoritario(dist: Record<string, number>): string {
   if (entradas.length === 0) return "Sin datos";
   const [clave, valor] = entradas[0];
   const total = Object.values(dist).reduce((a, b) => a + b, 0);
-  const pct = Math.round((valor / total) * 100);
-  return `${etiqueta(clave)} (${pct}%)`;
+  return `${etiqueta(clave)} (${formatearPorcentaje((valor / total) * 100, 1, "-")})`;
 }

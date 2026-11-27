@@ -18,24 +18,17 @@ async function testValidacion() {
   console.log("Probando validación de variables de empresa...\n");
 
   try {
-    // Importar dinámicamente después de limpiar las variables
-    const { renderEncabezado } = await import("../src/lib/pdf/corporativo");
-    const { jsPDF } = await import("jspdf");
+    // Importar dinámicamente después de limpiar las variables.
+    // El membrete de la plantilla V02 (PRC-SST-001) ya no imprime datos de la
+    // empresa; la validación quedó en `datosEmpresa()`, que usa el informe
+    // mensual antes de generar el PDF.
+    const { datosEmpresa } = await import("../src/lib/pdf/corporativo");
 
-    const doc = new jsPDF();
-    const formato = {
-      codigo: "FT-TEST-001",
-      version: "01",
-      fechaEdicion: "2026-08-28",
-      nombre: "DOCUMENTO DE PRUEBA",
-    };
+    // Intentar leer los datos (debería fallar)
+    datosEmpresa();
 
-    console.log("❌ Error: renderEncabezado() no lanzó error cuando debería");
+    console.log("❌ Error: datosEmpresa() no lanzó error cuando debería");
     console.log("   Las variables están ausentes pero la función no validó.");
-
-    // Intentar llamar la función (debería fallar)
-    renderEncabezado(doc, 10, 10, 180, null, formato);
-
     console.log("❌ FALLO: La función se ejecutó sin las variables requeridas");
     process.exit(1);
   } catch (error) {

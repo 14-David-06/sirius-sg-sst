@@ -1,12 +1,27 @@
 import { NextRequest, NextResponse } from "next/server";
-import fs from "fs";
-import path from "path";
 import ExcelJS from "exceljs";
 import {
   airtableSGSSTConfig,
   getSGSSTUrl,
   getSGSSTHeaders,
 } from "@/infrastructure/config/airtableSGSST";
+import { ARGB, formatearFecha } from "@/lib/documentos/estandar";
+import {
+  FORMATOS,
+  nombreArchivo,
+  type FormatoControlado,
+} from "@/lib/documentos/listadoMaestro";
+import {
+  FUENTE,
+  aplicarMembrete,
+  configurarHoja,
+  estiloCelda,
+  estiloEncabezado,
+  estiloEtiqueta,
+  estiloValor,
+  filaEncabezado,
+  valorCelda,
+} from "@/lib/documentos/excel";
 
 // ══════════════════════════════════════════════════════════
 // Tipos
@@ -67,26 +82,6 @@ interface InspeccionCompleta {
 }
 
 // ══════════════════════════════════════════════════════════
-// Colores del Formato Institucional
-// ══════════════════════════════════════════════════════════
-const COLORS = {
-  HEADER_BLUE: "8DB4E2",    // Color solicitado para encabezados
-  WHITE: "FFFFFF",
-  BLACK: "000000",
-  LIGHT_GRAY: "F2F2F2",
-};
-
-// ══════════════════════════════════════════════════════════
-// Códigos de Formato por Área
-// ══════════════════════════════════════════════════════════
-const FORMATO_AREA: Record<string, { codigo: string; nombre: string }> = {
-  Pirólisis: { codigo: "FT-SST-060", nombre: "FORMATO INSPECCIÓN ÁREA PLANTA DE PIRÓLISIS" },
-  Laboratorio: { codigo: "FT-SST-061", nombre: "FORMATO INSPECCIÓN ÁREA LABORATORIO" },
-  Bodega: { codigo: "FT-SST-062", nombre: "FORMATO INSPECCIÓN ÁREA BODEGA" },
-  Administrativa: { codigo: "FT-SST-063", nombre: "FORMATO INSPECCIÓN ÁREA ADMINISTRATIVA" },
-};
-
-// ══════════════════════════════════════════════════════════
 // Helpers
 // ══════════════════════════════════════════════════════════
 async function fetchAllRecords(
@@ -115,23 +110,6 @@ async function fetchAllRecords(
   return all;
 }
 
-function formatFechaLarga(iso: string | undefined | null): string {
-  if (!iso) return "";
-  try {
-    // Airtable entrega fechas solo-dia (YYYY-MM-DD) que JS interpreta como medianoche UTC;
-    // anadir mediodia evita que el informe muestre un dia menos en America/Bogota
-    const date = iso.includes("T") ? new Date(iso) : new Date(iso + "T12:00:00");
-    return date.toLocaleDateString("es-CO", {
-      timeZone: "America/Bogota",
-      day: "2-digit",
-      month: "2-digit",
-      year: "numeric",
-    });
-  } catch {
-    return iso;
-  }
-}
-
 // Ordenar categorías según el formato oficial
 const CATEGORIA_ORDER = [
   "Condiciones Locativas",
@@ -154,207 +132,115 @@ function sortCategorias(categorias: string[]): string[] {
   });
 }
 
-// Estilos comunes
-const thinBorder: Partial<ExcelJS.Borders> = {
-  top: { style: "thin", color: { argb: `FF${COLORS.BLACK}` } },
-  left: { style: "thin", color: { argb: `FF${COLORS.BLACK}` } },
-  bottom: { style: "thin", color: { argb: `FF${COLORS.BLACK}` } },
-  right: { style: "thin", color: { argb: `FF${COLORS.BLACK}` } },
+// ══════════════════════════════════════════════════════════
+// Formatos FT-SST-060…063 por área — estándar PRC-SST-001 v02
+// ══════════════════════════════════════════════════════════
+const FORMATO_AREA: Record<string, FormatoControlado> = {
+  Pirólisis: FORMATOS.INSPECCION_AREA_PIROLISIS,
+  Laboratorio: FORMATOS.INSPECCION_AREA_LABORATORIO,
+  Bodega: FORMATOS.INSPECCION_AREA_BODEGA,
+  Administrativa: FORMATOS.INSPECCION_AREA_ADMINISTRATIVA,
 };
 
-const headerFill: ExcelJS.Fill = {
-  type: "pattern",
-  pattern: "solid",
-  fgColor: { argb: `FF${COLORS.HEADER_BLUE}` },
-};
+/** Formato del área; un área fuera del catálogo conserva el FT-SST-060 de siempre. */
+function formatoDeArea(area: string): FormatoControlado {
+  return (
+    FORMATO_AREA[area] || {
+      ...FORMATOS.INSPECCION_AREA_PIROLISIS,
+      titulo: `Inspección de Área: ${area}`,
+      nombreCorto: "INSPECCION-AREA",
+    }
+  );
+}
+
+const TOTAL_COLS = 6;
+
+/** Combina un rango de una fila y le aplica `estilo` a todas sus celdas. */
+function celdaRango(
+  ws: ExcelJS.Worksheet,
+  fila: number,
+  desde: number,
+  hasta: number,
+  valor: string | number,
+  estilo: (cell: ExcelJS.Cell) => void
+): ExcelJS.Cell {
+  if (hasta > desde) ws.mergeCells(fila, desde, fila, hasta);
+  for (let c = desde; c <= hasta; c++) estilo(ws.getCell(fila, c));
+  const cell = ws.getCell(fila, desde);
+  cell.value = valor;
+  return cell;
+}
 
 // ══════════════════════════════════════════════════════════
 // Generar hoja de inspección con formato institucional
 // ══════════════════════════════════════════════════════════
-function generarHojaInspeccion(
-  wb: ExcelJS.Workbook,
-  insp: InspeccionCompleta,
-  logoId: number | null
-) {
+function generarHojaInspeccion(wb: ExcelJS.Workbook, insp: InspeccionCompleta) {
   const sheetName = insp.idInspeccion.substring(0, 31);
-  const ws = wb.addWorksheet(sheetName, {
-    pageSetup: { 
-      orientation: "portrait", 
-      fitToPage: true, 
-      fitToWidth: 1,
-      paperSize: 9,
-      margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5, header: 0.3, footer: 0.3 }
-    },
-  });
+  const ws = wb.addWorksheet(sheetName);
 
-  // Configurar anchos de columna
+  // Configurar anchos de columna. El elemento a inspeccionar ocupa A:B; la
+  // columna A sola recibe el logo y las etiquetas del bloque de datos.
   ws.columns = [
-    { width: 45 },  // A: Elementos a inspeccionar
-    { width: 6 },   // B: B (Bueno)
-    { width: 6 },   // C: M (Malo)
-    { width: 6 },   // D: N/A
-    { width: 30 },  // E: Observación
+    { width: 14 },  // A: Elementos a inspeccionar (1/2) · logo · etiquetas
+    { width: 25 },  // B: Elementos a inspeccionar (2/2)
+    { width: 8 },   // C: B (Bueno)
+    { width: 8 },   // D: M (Malo)
+    { width: 8 },   // E: N/A
+    { width: 30 },  // F: Observación
   ];
 
-  const formatoArea = FORMATO_AREA[insp.area] || { 
-    codigo: "FT-SST-060", 
-    nombre: `FORMATO INSPECCIÓN ÁREA ${insp.area.toUpperCase()}` 
-  };
-
-  let row = 1;
+  const formatoArea = formatoDeArea(insp.area);
 
   // ═══════════════════════════════════════════════════════
-  // ENCABEZADO INSTITUCIONAL
+  // MEMBRETE INSTITUCIONAL
   // ═══════════════════════════════════════════════════════
-  
-  // Fila 1: Logo | Empresa | Código
-  ws.mergeCells(row, 1, row + 2, 1);
-  if (logoId !== null) {
-    ws.addImage(logoId, {
-      tl: { col: 0.1, row: row - 0.8 },
-      ext: { width: 90, height: 35 },
-    });
-  }
-  ws.getCell(row, 1).border = { top: { style: "thin" }, left: { style: "thin" }, right: { style: "thin" } };
-
-  ws.mergeCells(row, 2, row, 4);
-  const empresaCell = ws.getCell(row, 2);
-  empresaCell.value = "SIRIUS REGENERATIVE SOLUTIONS S.A.S. ZOMAC";
-  empresaCell.font = { name: "Arial", size: 10, bold: true };
-  empresaCell.alignment = { vertical: "middle", horizontal: "center" };
-  empresaCell.border = { top: { style: "thin" }, left: { style: "thin" }, right: { style: "thin" } };
-
-  const codigoCell = ws.getCell(row, 5);
-  codigoCell.value = `CÓDIGO: ${formatoArea.codigo}`;
-  codigoCell.font = { name: "Arial", size: 9, bold: true };
-  codigoCell.alignment = { vertical: "middle", horizontal: "center" };
-  codigoCell.border = { top: { style: "thin" }, left: { style: "thin" }, right: { style: "thin" } };
-  ws.getRow(row).height = 18;
-  row++;
-
-  // Fila 2: NIT | Versión
-  ws.mergeCells(row, 2, row, 4);
-  const nitCell = ws.getCell(row, 2);
-  nitCell.value = "NIT: 901.377.064-8";
-  nitCell.font = { name: "Arial", size: 9 };
-  nitCell.alignment = { vertical: "middle", horizontal: "center" };
-  nitCell.border = { left: { style: "thin" }, right: { style: "thin" } };
-
-  const versionCell = ws.getCell(row, 5);
-  versionCell.value = "VERSIÓN: 001";
-  versionCell.font = { name: "Arial", size: 9 };
-  versionCell.alignment = { vertical: "middle", horizontal: "center" };
-  versionCell.border = { left: { style: "thin" }, right: { style: "thin" } };
-  ws.getRow(row).height = 16;
-  row++;
-
-  // Fila 3: Nombre Formato | Fecha Edición
-  ws.getCell(row, 1).border = { bottom: { style: "thin" }, left: { style: "thin" }, right: { style: "thin" } };
-  
-  ws.mergeCells(row, 2, row, 4);
-  const formatoCell = ws.getCell(row, 2);
-  formatoCell.value = formatoArea.nombre;
-  formatoCell.font = { name: "Arial", size: 9, bold: true };
-  formatoCell.alignment = { vertical: "middle", horizontal: "center" };
-  formatoCell.border = { bottom: { style: "thin" }, left: { style: "thin" }, right: { style: "thin" } };
-
-  const fechaEdCell = ws.getCell(row, 5);
-  fechaEdCell.value = "FECHA EDICIÓN: 02-02-2026";
-  fechaEdCell.font = { name: "Arial", size: 9 };
-  fechaEdCell.alignment = { vertical: "middle", horizontal: "center" };
-  fechaEdCell.border = { bottom: { style: "thin" }, left: { style: "thin" }, right: { style: "thin" } };
-  ws.getRow(row).height = 18;
-  row++;
+  let row = aplicarMembrete(wb, ws, formatoArea, {
+    logo: [1, 1],
+    titulo: [2, 5],
+    datos: [6, 6],
+  });
 
   // ═══════════════════════════════════════════════════════
   // DATOS DE LA INSPECCIÓN - Tipos correctos según Airtable
   // ═══════════════════════════════════════════════════════
-  
-  const responsableArea = insp.responsables.find(r => 
+
+  const responsableArea = insp.responsables.find(r =>
     r.tipo === "Responsable Área" || r.tipo === "Responsable del Área"
   ) || { nombre: "", cargo: "" };
-  const responsableInsp = insp.responsables.find(r => 
+  const responsableInsp = insp.responsables.find(r =>
     r.tipo === "Responsable" || r.tipo === "Responsable SST" || r.tipo === "Responsable de Inspección"
   ) || { nombre: insp.inspector, cargo: "" };
 
-  // Fila: Fecha de Inspección | Nombre Responsable del Área
-  ws.mergeCells(row, 1, row, 1);
-  const fechaLabelCell = ws.getCell(row, 1);
-  fechaLabelCell.value = "FECHA DE INSPECCIÓN:";
-  fechaLabelCell.font = { name: "Arial", size: 9, bold: true };
-  fechaLabelCell.alignment = { vertical: "middle", horizontal: "left" };
-  fechaLabelCell.border = thinBorder;
+  const par = (
+    etiqueta: [number, number],
+    valor: [number, number],
+    textoEtiqueta: string,
+    textoValor: string | null | undefined
+  ) => {
+    celdaRango(ws, row, etiqueta[0], etiqueta[1], textoEtiqueta, (c) => estiloEtiqueta(c, { tamano: 9 }));
+    celdaRango(ws, row, valor[0], valor[1], valorCelda(textoValor), (c) => estiloValor(c, { tamano: 9 }));
+    ws.getRow(row).height = 24;
+  };
 
-  ws.mergeCells(row, 2, row, 2);
-  const fechaValCell = ws.getCell(row, 2);
-  fechaValCell.value = formatFechaLarga(insp.fecha);
-  fechaValCell.font = { name: "Arial", size: 9 };
-  fechaValCell.alignment = { vertical: "middle", horizontal: "center" };
-  fechaValCell.border = thinBorder;
-
-  ws.mergeCells(row, 3, row, 4);
-  const respAreaLabelCell = ws.getCell(row, 3);
-  respAreaLabelCell.value = "NOMBRE RESPONSABLE DEL ÁREA";
-  respAreaLabelCell.font = { name: "Arial", size: 9, bold: true };
-  respAreaLabelCell.alignment = { vertical: "middle", horizontal: "center" };
-  respAreaLabelCell.border = thinBorder;
-
-  const respAreaValCell = ws.getCell(row, 5);
-  respAreaValCell.value = responsableArea.nombre;
-  respAreaValCell.font = { name: "Arial", size: 9 };
-  respAreaValCell.alignment = { vertical: "middle", horizontal: "center" };
-  respAreaValCell.border = thinBorder;
-  ws.getRow(row).height = 20;
+  par([1, 1], [2, 2], "CONSECUTIVO", insp.idInspeccion);
+  par([3, 5], [6, 6], "ESTADO", insp.estado);
+  row++;
+  par([1, 1], [2, 2], "FECHA DE INSPECCIÓN", formatearFecha(insp.fecha));
+  par([3, 5], [6, 6], "RESPONSABLE DEL ÁREA", responsableArea.nombre);
+  row++;
+  par([1, 1], [2, 2], "RESPONSABLE INSPECCIÓN", responsableInsp.nombre || insp.inspector);
+  par([3, 5], [6, 6], "CARGO RESP. DEL ÁREA", responsableArea.cargo);
+  row++;
+  par([1, 1], [2, 6], "CARGO RESP. INSPECCIÓN", responsableInsp.cargo);
   row++;
 
-  // Fila: Nombre Responsable Inspección | Cargo área
-  const inspLabelCell = ws.getCell(row, 1);
-  inspLabelCell.value = "NOMBRE RESPONSABLE INSPECCIÓN:";
-  inspLabelCell.font = { name: "Arial", size: 9, bold: true };
-  inspLabelCell.alignment = { vertical: "middle", horizontal: "left" };
-  inspLabelCell.border = thinBorder;
-
-  const inspValCell = ws.getCell(row, 2);
-  inspValCell.value = responsableInsp.nombre || insp.inspector;
-  inspValCell.font = { name: "Arial", size: 9 };
-  inspValCell.alignment = { vertical: "middle", horizontal: "center" };
-  inspValCell.border = thinBorder;
-
-  ws.mergeCells(row, 3, row, 4);
-  const cargoLabelCell = ws.getCell(row, 3);
-  cargoLabelCell.value = "CARGO";
-  cargoLabelCell.font = { name: "Arial", size: 9, bold: true };
-  cargoLabelCell.alignment = { vertical: "middle", horizontal: "center" };
-  cargoLabelCell.border = thinBorder;
-
-  const cargoValCell = ws.getCell(row, 5);
-  cargoValCell.value = responsableArea.cargo;
-  cargoValCell.font = { name: "Arial", size: 9 };
-  cargoValCell.alignment = { vertical: "middle", horizontal: "center" };
-  cargoValCell.border = thinBorder;
-  ws.getRow(row).height = 20;
-  row++;
-
-  // Fila: Cargo inspector
-  const cargoInspLabelCell = ws.getCell(row, 1);
-  cargoInspLabelCell.value = "CARGO:";
-  cargoInspLabelCell.font = { name: "Arial", size: 9, bold: true };
-  cargoInspLabelCell.alignment = { vertical: "middle", horizontal: "left" };
-  cargoInspLabelCell.border = thinBorder;
-
-  ws.mergeCells(row, 2, row, 5);
-  const cargoInspValCell = ws.getCell(row, 2);
-  cargoInspValCell.value = responsableInsp.cargo;
-  cargoInspValCell.font = { name: "Arial", size: 9 };
-  cargoInspValCell.alignment = { vertical: "middle", horizontal: "left" };
-  cargoInspValCell.border = thinBorder;
-  ws.getRow(row).height = 20;
+  ws.getRow(row).height = 8;
   row++;
 
   // ═══════════════════════════════════════════════════════
   // TABLA DE CRITERIOS POR CATEGORÍA
   // ═══════════════════════════════════════════════════════
-  
+
   const criteriosPorCategoria: Record<string, Criterio[]> = {};
   insp.criterios.forEach(c => {
     if (!criteriosPorCategoria[c.categoria]) {
@@ -365,95 +251,57 @@ function generarHojaInspeccion(
 
   const categorias = sortCategorias(Object.keys(criteriosPorCategoria));
 
-  // Header de la tabla
-  ws.mergeCells(row, 1, row + 1, 1);
-  const elemHeaderCell = ws.getCell(row, 1);
-  elemHeaderCell.value = "ELEMENTOS A INSPECCIONAR";
-  elemHeaderCell.font = { name: "Arial", size: 9, bold: true };
-  elemHeaderCell.alignment = { vertical: "middle", horizontal: "center" };
-  elemHeaderCell.fill = headerFill;
-  elemHeaderCell.border = thinBorder;
-
-  ws.mergeCells(row, 2, row, 5);
-  const califHeaderCell = ws.getCell(row, 2);
-  califHeaderCell.value = "CALIFICACIÓN";
-  califHeaderCell.font = { name: "Arial", size: 9, bold: true };
-  califHeaderCell.alignment = { vertical: "middle", horizontal: "center" };
-  califHeaderCell.fill = headerFill;
-  califHeaderCell.border = thinBorder;
+  // Header de la tabla (dos filas)
+  ws.mergeCells(row, 1, row + 1, 2);
+  ws.getCell(row, 1).value = "ELEMENTOS A INSPECCIONAR";
+  for (let r2 = row; r2 <= row + 1; r2++) {
+    for (let c = 1; c <= 2; c++) estiloEncabezado(ws.getCell(r2, c), { tamano: 9 });
+  }
+  celdaRango(ws, row, 3, TOTAL_COLS, "CALIFICACIÓN", (c) => estiloEncabezado(c, { tamano: 9 }));
   ws.getRow(row).height = 18;
   row++;
 
   // Sub-encabezados B | M | N/A | OBSERVACIÓN
-  const subHeaders = [
-    { col: 2, text: "B", width: 6 },
-    { col: 3, text: "M", width: 6 },
-    { col: 4, text: "N/A", width: 6 },
-    { col: 5, text: "OBSERVACIÓN", width: 30 },
-  ];
-  subHeaders.forEach(h => {
-    const cell = ws.getCell(row, h.col);
-    cell.value = h.text;
-    cell.font = { name: "Arial", size: 8, bold: true };
-    cell.alignment = { vertical: "middle", horizontal: "center" };
-    cell.fill = headerFill;
-    cell.border = thinBorder;
+  ["B", "M", "N/A", "OBSERVACIÓN"].forEach((texto, i) => {
+    ws.getCell(row, i + 3).value = texto;
   });
-  ws.getRow(row).height = 18;
+  filaEncabezado(ws, row, 3, TOTAL_COLS, { alto: 18, tamano: 8 });
+  const filaCabecera = row;
   row++;
 
   // Iterar por cada categoría
   categorias.forEach(categoria => {
     // Fila de categoría
-    const catCell = ws.getCell(row, 1);
-    catCell.value = categoria;
-    catCell.font = { name: "Arial", size: 9, bold: true };
+    const catCell = celdaRango(ws, row, 1, TOTAL_COLS, categoria, (c) => estiloEtiqueta(c, { tamano: 9 }));
     catCell.alignment = { vertical: "middle", horizontal: "left" };
-    catCell.fill = headerFill;
-    catCell.border = thinBorder;
-
-    [2, 3, 4, 5].forEach(col => {
-      const cell = ws.getCell(row, col);
-      cell.fill = headerFill;
-      cell.border = thinBorder;
-    });
     ws.getRow(row).height = 18;
     row++;
 
-    // Criterios de esta categoría
+    // Criterios de esta categoría. La casilla marcada lleva «X»; las otras
+    // dos quedan en blanco porque son opciones no elegidas, no datos faltantes.
     const criterios = criteriosPorCategoria[categoria];
-    criterios.forEach(crit => {
-      const critCell = ws.getCell(row, 1);
-      critCell.value = crit.criterio;
-      critCell.font = { name: "Arial", size: 8 };
-      critCell.alignment = { vertical: "middle", horizontal: "left", wrapText: true };
-      critCell.border = thinBorder;
+    criterios.forEach((crit, idx) => {
+      const malo = crit.condicion === "Malo";
 
-      const bCell = ws.getCell(row, 2);
-      bCell.value = crit.condicion === "Bueno" ? "X" : "";
-      bCell.font = { name: "Arial", size: 9, bold: true };
-      bCell.alignment = { vertical: "middle", horizontal: "center" };
-      bCell.border = thinBorder;
+      celdaRango(ws, row, 1, 2, valorCelda(crit.criterio), (c) =>
+        estiloCelda(c, idx, { tamano: 8, negrita: malo })
+      );
 
-      const mCell = ws.getCell(row, 3);
-      mCell.value = crit.condicion === "Malo" ? "X" : "";
-      mCell.font = { name: "Arial", size: 9, bold: true };
-      mCell.alignment = { vertical: "middle", horizontal: "center" };
-      mCell.border = thinBorder;
+      [
+        crit.condicion === "Bueno",
+        crit.condicion === "Malo",
+        crit.condicion === "NA",
+      ].forEach((marcada, i) => {
+        const cell = ws.getCell(row, i + 3);
+        cell.value = marcada ? "X" : "";
+        estiloCelda(cell, idx, { tamano: 9, horizontal: "center", negrita: true });
+      });
 
-      const naCell = ws.getCell(row, 4);
-      naCell.value = crit.condicion === "NA" ? "X" : "";
-      naCell.font = { name: "Arial", size: 9, bold: true };
-      naCell.alignment = { vertical: "middle", horizontal: "center" };
-      naCell.border = thinBorder;
+      const obsCell = ws.getCell(row, 6);
+      obsCell.value = valorCelda(crit.observacion);
+      estiloCelda(obsCell, idx, { tamano: 8 });
 
-      const obsCell = ws.getCell(row, 5);
-      obsCell.value = crit.observacion || "";
-      obsCell.font = { name: "Arial", size: 8 };
-      obsCell.alignment = { vertical: "middle", horizontal: "left", wrapText: true };
-      obsCell.border = thinBorder;
-
-      ws.getRow(row).height = crit.criterio.length > 60 ? 30 : 18;
+      ws.getRow(row).height = crit.criterio.length > 52 ? 30 : 18;
       row++;
     });
   });
@@ -461,57 +309,29 @@ function generarHojaInspeccion(
   // ═══════════════════════════════════════════════════════
   // SECCIÓN DE ACCIONES CORRECTIVAS
   // ═══════════════════════════════════════════════════════
-  
-  ws.mergeCells(row, 1, row, 2);
-  const accHeaderCell = ws.getCell(row, 1);
-  accHeaderCell.value = "ACCIONES PREVENTIVAS, CORRECTIVAS O DE MEJORA";
-  accHeaderCell.font = { name: "Arial", size: 9, bold: true };
-  accHeaderCell.alignment = { vertical: "middle", horizontal: "center" };
-  accHeaderCell.fill = headerFill;
-  accHeaderCell.border = thinBorder;
-
-  const respHeaderCell = ws.getCell(row, 3);
-  respHeaderCell.value = "RESPONSABLE";
-  respHeaderCell.font = { name: "Arial", size: 9, bold: true };
-  respHeaderCell.alignment = { vertical: "middle", horizontal: "center" };
-  respHeaderCell.fill = headerFill;
-  respHeaderCell.border = thinBorder;
-
-  ws.mergeCells(row, 4, row, 5);
-  const fechaPropHeaderCell = ws.getCell(row, 4);
-  fechaPropHeaderCell.value = "FECHA PROPUESTA DE CIERRE";
-  fechaPropHeaderCell.font = { name: "Arial", size: 9, bold: true };
-  fechaPropHeaderCell.alignment = { vertical: "middle", horizontal: "center" };
-  fechaPropHeaderCell.fill = headerFill;
-  fechaPropHeaderCell.border = thinBorder;
-  ws.getRow(row).height = 20;
+  row++;
+  celdaRango(ws, row, 1, 2, "ACCIONES PREVENTIVAS, CORRECTIVAS O DE MEJORA", (c) => estiloEncabezado(c, { tamano: 9 }));
+  celdaRango(ws, row, 3, 5, "RESPONSABLE", (c) => estiloEncabezado(c, { tamano: 9 }));
+  celdaRango(ws, row, 6, 6, "FECHA PROPUESTA DE CIERRE", (c) => estiloEncabezado(c, { tamano: 9 }));
+  ws.getRow(row).height = 24;
   row++;
 
-  // Filas de acciones
+  // Filas de acciones (mínimo 3: las vacías se diligencian a mano)
   const minAcciones = Math.max(insp.acciones.length, 3);
   for (let i = 0; i < minAcciones; i++) {
     const accion = insp.acciones[i];
-
-    ws.mergeCells(row, 1, row, 2);
-    const accCell = ws.getCell(row, 1);
-    accCell.value = accion?.descripcion || "";
-    accCell.font = { name: "Arial", size: 8 };
-    accCell.alignment = { vertical: "middle", horizontal: "left", wrapText: true };
-    accCell.border = thinBorder;
-
-    const respAccCell = ws.getCell(row, 3);
-    respAccCell.value = accion?.responsable || "";
-    respAccCell.font = { name: "Arial", size: 8 };
-    respAccCell.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
-    respAccCell.border = thinBorder;
-
-    ws.mergeCells(row, 4, row, 5);
-    const fechaPropCell = ws.getCell(row, 4);
-    fechaPropCell.value = accion ? formatFechaLarga(accion.fechaPropuesta) : "";
-    fechaPropCell.font = { name: "Arial", size: 8 };
-    fechaPropCell.alignment = { vertical: "middle", horizontal: "center" };
-    fechaPropCell.border = thinBorder;
-
+    const valores: [number, number, string][] = accion
+      ? [
+          [1, 2, String(valorCelda(accion.descripcion))],
+          [3, 5, String(valorCelda(accion.responsable))],
+          [6, 6, formatearFecha(accion.fechaPropuesta)],
+        ]
+      : [[1, 2, ""], [3, 5, ""], [6, 6, ""]];
+    valores.forEach(([desde, hasta, valor], j) => {
+      celdaRango(ws, row, desde, hasta, valor, (c) =>
+        estiloCelda(c, i, { tamano: 8, horizontal: j === 0 ? "left" : "center" })
+      );
+    });
     ws.getRow(row).height = 25;
     row++;
   }
@@ -522,104 +342,74 @@ function generarHojaInspeccion(
   row += 2;
 
   // Obtener los 3 responsables - Tipos correctos según Airtable
-  const firmaSST = insp.responsables.find(r => 
+  const firmaSST = insp.responsables.find(r =>
     r.tipo === "Responsable" || r.tipo === "Responsable SST" || r.tipo === "Responsable de Inspección"
   ) || { nombre: insp.inspector, cargo: "Responsable SST", cedula: "" };
-  
-  const firmaCOPASST = insp.responsables.find(r => 
+
+  const firmaCOPASST = insp.responsables.find(r =>
     r.tipo === "COPASST" || r.tipo === "Integrante COPASST" || r.tipo === "Responsable del COPASST"
   ) || { nombre: "", cargo: "Integrante COPASST", cedula: "" };
-  
-  const firmaAreaResp = insp.responsables.find(r => 
+
+  const firmaAreaResp = insp.responsables.find(r =>
     r.tipo === "Responsable Área" || r.tipo === "Responsable del Área"
   ) || { nombre: "", cargo: "Responsable del Área", cedula: "" };
 
-  // Espacios para las firmas (3 columnas)
-  // Primera columna: Responsable COPASST
-  ws.mergeCells(row, 1, row + 3, 1);
-  const firmaCopasstBox = ws.getCell(row, 1);
-  firmaCopasstBox.border = { top: { style: "thin" }, left: { style: "thin" }, right: { style: "thin" } };
+  const firmas = [
+    { tramo: [1, 2], titulo: "FIRMA DEL RESPONSABLE DEL COPASST", nombre: firmaCOPASST.nombre, cargo: firmaCOPASST.cargo || "Integrante COPASST" },
+    { tramo: [3, 5], titulo: "FIRMA DEL RESPONSABLE DE INSPECCIÓN", nombre: firmaSST.nombre || insp.inspector, cargo: firmaSST.cargo || "Responsable SST" },
+    { tramo: [6, 6], titulo: "FIRMA RESPONSABLE DEL ÁREA", nombre: firmaAreaResp.nombre, cargo: firmaAreaResp.cargo || "Responsable del Área" },
+  ];
+
+  const lineaGris: Partial<ExcelJS.Border> = { style: "thin", color: { argb: ARGB.GRIS_CLARO } };
+
+  // Espacios en blanco para firmar
+  firmas.forEach(({ tramo: [desde, hasta] }) => {
+    ws.mergeCells(row, desde, row + 3, hasta);
+    for (let r2 = row; r2 <= row + 3; r2++) {
+      for (let c = desde; c <= hasta; c++) {
+        ws.getCell(r2, c).border = {
+          top: r2 === row ? lineaGris : undefined,
+          left: c === desde ? lineaGris : undefined,
+          right: c === hasta ? lineaGris : undefined,
+        };
+      }
+    }
+  });
   ws.getRow(row).height = 50;
-
-  // Segunda columna: Responsable de Inspección
-  ws.mergeCells(row, 2, row + 3, 3);
-  const firmaInspBox = ws.getCell(row, 2);
-  firmaInspBox.border = { top: { style: "thin" }, left: { style: "thin" }, right: { style: "thin" } };
-
-  // Tercera columna: Responsable del Área
-  ws.mergeCells(row, 4, row + 3, 5);
-  const firmaAreaBox = ws.getCell(row, 4);
-  firmaAreaBox.border = { top: { style: "thin" }, left: { style: "thin" }, right: { style: "thin" } };
-
   row += 4;
 
-  // Títulos de firma
-  const titleFirmaCopasst = ws.getCell(row, 1);
-  titleFirmaCopasst.value = "FIRMA DEL RESPONSABLE DEL COPASST";
-  titleFirmaCopasst.font = { name: "Arial", size: 8, bold: true };
-  titleFirmaCopasst.alignment = { vertical: "middle", horizontal: "center" };
-  titleFirmaCopasst.border = { left: { style: "thin" }, right: { style: "thin" }, bottom: { style: "thin" } };
+  // Rol, nombre y cargo bajo cada espacio
+  const lineas: ((f: (typeof firmas)[number]) => { texto: string; fuente: Partial<ExcelJS.Font> })[] = [
+    (f) => ({ texto: f.titulo, fuente: { name: FUENTE, size: 8, bold: true, color: { argb: ARGB.NEGRO } } }),
+    (f) => ({ texto: String(valorCelda(f.nombre)), fuente: { name: FUENTE, size: 8, color: { argb: ARGB.GRIS_AUXILIAR } } }),
+    (f) => ({ texto: `CARGO: ${f.cargo}`, fuente: { name: FUENTE, size: 7, color: { argb: ARGB.GRIS_AUXILIAR } } }),
+  ];
+  lineas.forEach((linea, li) => {
+    const ultima = li === lineas.length - 1;
+    firmas.forEach((f) => {
+      const [desde, hasta] = f.tramo;
+      if (hasta > desde) ws.mergeCells(row, desde, row, hasta);
+      const { texto, fuente } = linea(f);
+      const cell = ws.getCell(row, desde);
+      cell.value = texto;
+      cell.font = fuente;
+      cell.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
+      for (let c = desde; c <= hasta; c++) {
+        ws.getCell(row, c).border = {
+          top: li === 0 ? { style: "thin", color: { argb: ARGB.GRIS_AUXILIAR } } : undefined,
+          left: c === desde ? lineaGris : undefined,
+          right: c === hasta ? lineaGris : undefined,
+          bottom: ultima ? lineaGris : undefined,
+        };
+      }
+    });
+    ws.getRow(row).height = li === 0 ? 24 : 16;
+    row++;
+  });
 
-  ws.mergeCells(row, 2, row, 3);
-  const titleFirmaInsp = ws.getCell(row, 2);
-  titleFirmaInsp.value = "FIRMA DEL RESPONSABLE DE INSPECCIÓN";
-  titleFirmaInsp.font = { name: "Arial", size: 8, bold: true };
-  titleFirmaInsp.alignment = { vertical: "middle", horizontal: "center" };
-  titleFirmaInsp.border = { left: { style: "thin" }, right: { style: "thin" }, bottom: { style: "thin" } };
-
-  ws.mergeCells(row, 4, row, 5);
-  const titleFirmaArea = ws.getCell(row, 4);
-  titleFirmaArea.value = "FIRMA RESPONSABLE DEL ÁREA";
-  titleFirmaArea.font = { name: "Arial", size: 8, bold: true };
-  titleFirmaArea.alignment = { vertical: "middle", horizontal: "center" };
-  titleFirmaArea.border = { left: { style: "thin" }, right: { style: "thin" }, bottom: { style: "thin" } };
-  ws.getRow(row).height = 18;
-  row++;
-
-  // Nombres de firmantes
-  const nombreCopasst = ws.getCell(row, 1);
-  nombreCopasst.value = firmaCOPASST.nombre || "";
-  nombreCopasst.font = { name: "Arial", size: 8 };
-  nombreCopasst.alignment = { vertical: "middle", horizontal: "center" };
-  nombreCopasst.border = { left: { style: "thin" }, right: { style: "thin" } };
-
-  ws.mergeCells(row, 2, row, 3);
-  const nombreInsp = ws.getCell(row, 2);
-  nombreInsp.value = firmaSST.nombre || insp.inspector;
-  nombreInsp.font = { name: "Arial", size: 8 };
-  nombreInsp.alignment = { vertical: "middle", horizontal: "center" };
-  nombreInsp.border = { left: { style: "thin" }, right: { style: "thin" } };
-
-  ws.mergeCells(row, 4, row, 5);
-  const nombreArea = ws.getCell(row, 4);
-  nombreArea.value = firmaAreaResp.nombre || "";
-  nombreArea.font = { name: "Arial", size: 8 };
-  nombreArea.alignment = { vertical: "middle", horizontal: "center" };
-  nombreArea.border = { left: { style: "thin" }, right: { style: "thin" } };
-  ws.getRow(row).height = 16;
-  row++;
-
-  // Cargos de firmantes
-  const cargoCopasst = ws.getCell(row, 1);
-  cargoCopasst.value = `CARGO: ${firmaCOPASST.cargo || "Integrante COPASST"}`;
-  cargoCopasst.font = { name: "Arial", size: 7 };
-  cargoCopasst.alignment = { vertical: "middle", horizontal: "center" };
-  cargoCopasst.border = { left: { style: "thin" }, right: { style: "thin" }, bottom: { style: "thin" } };
-
-  ws.mergeCells(row, 2, row, 3);
-  const cargoInsp = ws.getCell(row, 2);
-  cargoInsp.value = `CARGO: ${firmaSST.cargo || "Responsable SST"}`;
-  cargoInsp.font = { name: "Arial", size: 7 };
-  cargoInsp.alignment = { vertical: "middle", horizontal: "center" };
-  cargoInsp.border = { left: { style: "thin" }, right: { style: "thin" }, bottom: { style: "thin" } };
-
-  ws.mergeCells(row, 4, row, 5);
-  const cargoArea = ws.getCell(row, 4);
-  cargoArea.value = `CARGO: ${firmaAreaResp.cargo || "Responsable del Área"}`;
-  cargoArea.font = { name: "Arial", size: 7 };
-  cargoArea.alignment = { vertical: "middle", horizontal: "center" };
-  cargoArea.border = { left: { style: "thin" }, right: { style: "thin" }, bottom: { style: "thin" } };
-  ws.getRow(row).height = 16;
+  // ── Impresión: A4 vertical; membrete, datos y encabezado en cada hoja ──
+  configurarHoja(ws, { orientacion: "portrait", papel: "a4", filasRepetir: `1:${filaCabecera}` });
+  ws.pageSetup.printArea = `A1:F${row - 1}`;
 }
 
 // ══════════════════════════════════════════════════════════
@@ -757,22 +547,20 @@ export async function POST(request: NextRequest) {
     wb.creator = "Sirius SG-SST";
     wb.created = new Date();
 
-    let logoId: number | null = null;
-    try {
-      const logoPath = path.join(process.cwd(), "public", "logo.png");
-      if (fs.existsSync(logoPath)) {
-        logoId = wb.addImage({ filename: logoPath, extension: "png" });
-      }
-    } catch { /* ignore */ }
-
     inspecciones.forEach((insp) => {
-      generarHojaInspeccion(wb, insp, logoId);
+      generarHojaInspeccion(wb, insp);
     });
 
     const buffer = await wb.xlsx.writeBuffer();
-    const filename = idInspeccion 
-      ? `Inspeccion_${idInspeccion}.xlsx`
-      : `Inspecciones_Areas_${new Date().toISOString().split("T")[0]}.xlsx`;
+    // Un solo formato (una inspección o un área) lleva su código; un
+    // consolidado de varias áreas mezcla FT-SST-060…063 y no lleva uno solo.
+    const hoy = new Date().toISOString().split("T")[0];
+    const areasExportadas = new Set(inspecciones.map((i) => i.area));
+    const filename = idInspeccion
+      ? nombreArchivo(formatoDeArea(inspecciones[0].area), "xlsx", idInspeccion)
+      : areasExportadas.size === 1
+        ? nombreArchivo(formatoDeArea(inspecciones[0].area), "xlsx", `CONSOLIDADO_${hoy}`)
+        : `INSPECCIONES-AREAS_CONSOLIDADO_${hoy}.xlsx`;
 
     return new Response(buffer, {
       headers: {

@@ -1,14 +1,34 @@
 import { NextRequest, NextResponse } from "next/server";
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
-import fs from "fs";
-import path from "path";
 import crypto from "crypto";
 import {
   airtableSGSSTConfig,
   getSGSSTUrl,
   getSGSSTHeaders,
 } from "@/infrastructure/config/airtableSGSST";
+import {
+  formatearFecha,
+  formatearNumero,
+  formatearPorcentaje,
+} from "@/lib/documentos/estandar";
+import { FORMATOS, nombreArchivo } from "@/lib/documentos/listadoMaestro";
+import {
+  MARGEN_X,
+  Y_CONTENIDO,
+  aplicarMembreteYPie,
+  asegurarEspacio,
+  bandaEncabezado,
+  bloqueFirmas,
+  celdaPdf,
+  estiloResultado,
+  finTabla,
+  opcionesTabla,
+  tablaDatos,
+  tituloSeccion,
+} from "@/lib/documentos/pdf";
+
+const FORMATO = FORMATOS.INFORME_EVALUACIONES;
 
 // ══════════════════════════════════════════════════════════
 // Interfaces
@@ -250,157 +270,42 @@ export async function POST(req: NextRequest) {
       ? Math.round((bestResults.reduce((s, r) => s + r.porcentaje, 0) / bestResults.length) * 100) / 100
       : 0;
 
-    // ── 7. Generate PDF (Excel-like format per employee) ──
-    const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "letter" });
-    const pageWidth = doc.internal.pageSize.getWidth();
-    const pageHeight = doc.internal.pageSize.getHeight();
-    const margin = 12;
-    const contentWidth = pageWidth - margin * 2;
+    // ── 7. Generate PDF (PRC-SST-001 v02) ───────────────
+    const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "letter", compress: true });
 
-    // Load logo
-    let logoBase64 = "";
-    try {
-      const logoPath = path.join(process.cwd(), "public", "logo.png");
-      const logoBuffer = fs.readFileSync(logoPath);
-      logoBase64 = `data:image/png;base64,${logoBuffer.toString("base64")}`;
-    } catch { /* no logo */ }
+    let y = Y_CONTENIDO;
 
-    // Format date helper
-    const formatFecha = (raw: string) => {
-      if (!raw) return "—";
-      try {
-        const d = new Date(raw + "T12:00:00");
-        return d.toLocaleDateString("es-CO", {
-          timeZone: "America/Bogota",
-          day: "2-digit",
-          month: "2-digit",
-          year: "numeric",
-        });
-      } catch { return raw; }
-    };
+    // ── Datos del evento ────────────────────────────────
+    y = tablaDatos(
+      doc,
+      [
+        ["Evento", nombreEvento],
+        ["Fecha", formatearFecha(fecha, "")],
+        ["Ciudad", ciudad],
+        ["Tipo", tipo],
+        ["Conferencista", conferencista],
+      ],
+      y
+    );
+    y += 5;
 
-    let y = margin;
-
-    // ── Header: Logo + Company ──────────────────────────
-    const headerH = 14;
-    doc.setFillColor(239, 239, 239);
-    doc.setDrawColor(128, 128, 128);
-    doc.setLineWidth(0.3);
-    // Logo cell
-    doc.rect(margin, y, 45, headerH * 2, "FD");
-    if (logoBase64) {
-      try { doc.addImage(logoBase64, "PNG", margin + 2, y + 2, 41, headerH * 2 - 4); } catch { /* skip */ }
-    }
-    // Company name
-    doc.rect(margin + 45, y, contentWidth - 45 - 80, headerH, "FD");
-    doc.setFontSize(11);
-    doc.setFont("helvetica", "bold");
-    doc.setTextColor(0, 0, 0);
-    doc.text("SIRIUS REGENERATIVE SOLUTIONS S.A.S. ZOMAC", margin + 45 + (contentWidth - 45 - 80) / 2, y + 9, { align: "center" });
-    // Code cell (top right)
-    doc.rect(margin + contentWidth - 80, y, 80, headerH, "FD");
-    doc.setFontSize(7.5);
-    doc.setFont("helvetica", "bold");
-    doc.text("NIT: 901.377.064-8", margin + contentWidth - 40, y + 9, { align: "center" });
-
-    y += headerH;
-    // Second header row
-    doc.rect(margin + 45, y, contentWidth - 45 - 80, headerH, "FD");
-    doc.setFontSize(8);
-    doc.text("SISTEMA DE GESTIÓN DE SEGURIDAD Y SALUD EN EL TRABAJO", margin + 45 + (contentWidth - 45 - 80) / 2, y + 9, { align: "center" });
-    doc.rect(margin + contentWidth - 80, y, 80, headerH, "FD");
-    doc.setFontSize(7);
-    doc.text("INFORME DE RESULTADOS DE EVALUACIONES", margin + contentWidth - 40, y + 9, { align: "center" });
-    y += headerH;
-
-    // ── Title bar ───────────────────────────────────────
-    doc.setFillColor(200, 200, 200);
-    doc.rect(margin, y, contentWidth, 10, "FD");
-    doc.setFontSize(11);
-    doc.setFont("helvetica", "bold");
-    doc.setTextColor(0, 0, 0);
-    doc.text("INFORME DE RESULTADOS DE EVALUACIONES", pageWidth / 2, y + 7, { align: "center" });
-    y += 10;
-
-    // ── Event info rows ─────────────────────────────────
-    const infoRowH = 8;
-    const labelBg: [number, number, number] = [239, 239, 239];
-
-    // Row 1: Evento
-    doc.setFillColor(...labelBg);
-    doc.rect(margin, y, 35, infoRowH, "FD");
-    doc.setFontSize(8);
-    doc.setFont("helvetica", "bold");
-    doc.setTextColor(0, 0, 0);
-    doc.text("EVENTO:", margin + 2, y + 5.5);
-    doc.setFillColor(255, 255, 255);
-    doc.rect(margin + 35, y, contentWidth - 35, infoRowH, "FD");
-    doc.setFont("helvetica", "normal");
-    doc.text(doc.splitTextToSize(nombreEvento, contentWidth - 40)[0], margin + 37, y + 5.5);
-    y += infoRowH;
-
-    // Row 2: Ciudad | Fecha | Tipo
-    const thirdW = contentWidth / 3;
-    const labels2 = [
-      { lbl: "CIUDAD:", val: ciudad, w: thirdW },
-      { lbl: "FECHA:", val: formatFecha(fecha), w: thirdW },
-      { lbl: "TIPO:", val: tipo, w: thirdW },
-    ];
-    let xOff = margin;
-    for (const item of labels2) {
-      doc.setFillColor(...labelBg);
-      doc.rect(xOff, y, 22, infoRowH, "FD");
-      doc.setFont("helvetica", "bold");
-      doc.text(item.lbl, xOff + 2, y + 5.5);
-      doc.setFillColor(255, 255, 255);
-      doc.rect(xOff + 22, y, item.w - 22, infoRowH, "FD");
-      doc.setFont("helvetica", "normal");
-      doc.text(item.val, xOff + 24, y + 5.5);
-      xOff += item.w;
-    }
-    y += infoRowH;
-
-    // Row 3: Conferencista
-    doc.setFillColor(...labelBg);
-    doc.rect(margin, y, 40, infoRowH, "FD");
-    doc.setFont("helvetica", "bold");
-    doc.text("CONFERENCISTA:", margin + 2, y + 5.5);
-    doc.setFillColor(255, 255, 255);
-    doc.rect(margin + 40, y, contentWidth - 40, infoRowH, "FD");
-    doc.setFont("helvetica", "normal");
-    doc.text(conferencista, margin + 42, y + 5.5);
-    y += infoRowH;
-
-    // ── Summary box ─────────────────────────────────────
-    y += 2;
-    const summaryColW = contentWidth / 4;
-    doc.setFillColor(240, 246, 255);
-    doc.setDrawColor(1, 84, 172);
-    doc.setLineWidth(0.4);
-    doc.roundedRect(margin, y, contentWidth, 14, 2, 2, "FD");
-
-    const summaryData = [
-      { label: "Total Evaluados", value: String(totalEvaluados) },
-      { label: "Aprobados", value: String(aprobados) },
-      { label: "No Aprobados", value: String(noAprobados) },
-      { label: "Promedio General", value: `${promedioGeneral}%` },
-    ];
-
-    for (let i = 0; i < summaryData.length; i++) {
-      const cx = margin + summaryColW * i + summaryColW / 2;
-      doc.setFontSize(12);
-      doc.setFont("helvetica", "bold");
-      doc.setTextColor(1, 84, 172);
-      doc.text(summaryData[i].value, cx, y + 7, { align: "center" });
-      doc.setFontSize(6.5);
-      doc.setFont("helvetica", "normal");
-      doc.setTextColor(100, 100, 100);
-      doc.text(summaryData[i].label, cx, y + 11.5, { align: "center" });
-    }
-    y += 18;
+    // ── Resumen ─────────────────────────────────────────
+    autoTable(doc, {
+      ...opcionesTabla(doc, { tamano: 10 }),
+      startY: y,
+      head: [["Total evaluados", "Aprobados", "No aprobados", "Promedio general"]],
+      body: [[
+        String(totalEvaluados),
+        String(aprobados),
+        String(noAprobados),
+        formatearPorcentaje(promedioGeneral, 2),
+      ]],
+      bodyStyles: { halign: "center", fontStyle: "bold" },
+    });
+    y = finTabla(doc) + 6;
 
     // ── Results table with signatures ───────────────────
-    // Columns: ITEM | NOMBRES | C.C. | CARGO | EVALUACIÓN | PUNTAJE | % | ESTADO | FIRMA
+    // Columns: N.º | NOMBRES | C.C. | CARGO | EVALUACIÓN | PUNTAJE | % | ESTADO | FIRMA
     const SIG_ROW_H = 22; // mm height for rows with signature
     const NO_SIG_ROW_H = 8; // mm height for rows without signature
     const SIG_COL_IDX = 8; // index of FIRMA column
@@ -416,40 +321,29 @@ export async function POST(req: NextRequest) {
     const hasFirmas = Object.keys(sigImageMap).length > 0;
     const rowH = hasFirmas ? SIG_ROW_H : NO_SIG_ROW_H;
 
-    const tableHead = [["ITEM", "NOMBRES Y APELLIDOS", "C.C.", "CARGO", "EVALUACIÓN", "PUNTAJE", "%", "ESTADO", "FIRMA"]];
-    const tableBody = bestResults.map((r, i) => [
-      String(i + 1),
-      r.nombres,
-      r.cedula,
-      r.cargo || "—",
-      r.plantillaNombre,
-      `${r.puntajeObtenido.toFixed(1)}/${r.puntajeMaximo.toFixed(1)}`,
-      `${r.porcentaje.toFixed(1)}%`,
-      r.estado,
-      "", // firma placeholder – drawn via didDrawCell
-    ]);
+    y = tituloSeccion(doc, "Resultados por colaborador", y);
 
+    const estiloBase = opcionesTabla(doc, { tamano: 7.5 });
     autoTable(doc, {
+      ...estiloBase,
       startY: y,
-      head: tableHead,
-      body: tableBody,
-      theme: "grid",
-      styles: {
-        fontSize: 7.5,
-        cellPadding: 2,
-        lineColor: [128, 128, 128],
-        lineWidth: 0.2,
-        overflow: "linebreak",
-        minCellHeight: rowH,
-      },
-      headStyles: {
-        fillColor: [64, 64, 64],
-        textColor: [255, 255, 255],
-        fontStyle: "bold",
-        fontSize: 7.5,
-        halign: "center",
-        minCellHeight: 10,
-      },
+      head: [["N.º", "Nombres y apellidos", "C.C.", "Cargo", "Evaluación", "Puntaje", "%", "Estado", "Firma"]],
+      body: bestResults.map((r, i) => [
+        String(i + 1),
+        celdaPdf(r.nombres),
+        celdaPdf(r.cedula),
+        celdaPdf(r.cargo),
+        celdaPdf(r.plantillaNombre),
+        `${formatearNumero(r.puntajeObtenido, 1)} / ${formatearNumero(r.puntajeMaximo, 1)}`,
+        formatearPorcentaje(r.porcentaje, 1),
+        {
+          content: celdaPdf(r.estado),
+          styles: estiloResultado(r.estado !== "Aprobada"),
+        },
+        "", // firma placeholder – drawn via didDrawCell
+      ]),
+      styles: { ...estiloBase.styles, minCellHeight: rowH },
+      headStyles: { ...estiloBase.headStyles, minCellHeight: 9 },
       columnStyles: {
         0: { halign: "center", cellWidth: 10 },
         1: { cellWidth: "auto" },
@@ -457,28 +351,9 @@ export async function POST(req: NextRequest) {
         3: { cellWidth: 30 },
         4: { cellWidth: "auto" },
         5: { halign: "center", cellWidth: 22 },
-        6: { halign: "center", cellWidth: 14 },
+        6: { halign: "center", cellWidth: 16 },
         7: { halign: "center", cellWidth: 22 },
         8: { halign: "center", cellWidth: 35 },
-      },
-      bodyStyles: {
-        textColor: [0, 0, 0],
-        valign: "middle",
-      },
-      alternateRowStyles: {
-        fillColor: [247, 247, 247],
-      },
-      didParseCell: (data) => {
-        if (data.section === "body" && data.column.index === 7) {
-          const val = data.cell.raw as string;
-          if (val === "Aprobada") {
-            data.cell.styles.textColor = [22, 163, 74];
-            data.cell.styles.fontStyle = "bold";
-          } else if (val === "No Aprobada") {
-            data.cell.styles.textColor = [220, 38, 38];
-            data.cell.styles.fontStyle = "bold";
-          }
-        }
       },
       didDrawCell: (data) => {
         // Draw signature images in the FIRMA column
@@ -495,16 +370,14 @@ export async function POST(req: NextRequest) {
           }
         }
       },
-      margin: { left: margin, right: margin },
     });
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    y = (doc as any).lastAutoTable?.finalY || y + 50;
-    y += 8;
+    y = finTabla(doc) + 8;
 
     // ── Per-evaluation breakdown (if multiple plantillas) ──
     const uniquePlantillas = [...new Set(bestResults.map(r => r.plantillaId))];
     if (uniquePlantillas.length > 1) {
+      y = tituloSeccion(doc, "Resultados por evaluación", y);
       for (const plId of uniquePlantillas) {
         const plResults = bestResults.filter(r => r.plantillaId === plId);
         const plName = plantillaNames[plId] || "Evaluación";
@@ -513,153 +386,71 @@ export async function POST(req: NextRequest) {
           ? Math.round((plResults.reduce((s, r) => s + r.porcentaje, 0) / plResults.length) * 100) / 100
           : 0;
 
-        if (y > pageHeight - 40) {
-          doc.addPage();
-          y = margin;
-        }
-
-        doc.setFontSize(9);
-        doc.setFont("helvetica", "bold");
-        doc.setTextColor(1, 84, 172);
-        doc.text(`${plName}`, margin, y);
-        doc.setFont("helvetica", "normal");
-        doc.setTextColor(80, 80, 80);
-        doc.setFontSize(7.5);
-        doc.text(`  ${plAprobados}/${plResults.length} aprobados · Promedio: ${plProm}%`, margin + doc.getTextWidth(plName) + 2, y);
-        y += 5;
-
-        const subHead = [["#", "Nombre", "C.C.", "Cargo", "Puntaje", "%", "Estado"]];
-        const subBody = plResults.map((r, i) => [
-          String(i + 1),
-          r.nombres,
-          r.cedula,
-          r.cargo || "—",
-          `${r.puntajeObtenido.toFixed(2)}/${r.puntajeMaximo.toFixed(2)}`,
-          `${r.porcentaje.toFixed(2)}%`,
-          r.estado,
-        ]);
+        // La franja y al menos una fila de la tabla van juntas.
+        y = asegurarEspacio(doc, y, 24);
+        y = bandaEncabezado(
+          doc,
+          `${plName} · ${plAprobados}/${plResults.length} aprobados · Promedio: ${formatearPorcentaje(plProm, 2)}`,
+          y,
+          { alinear: "left" }
+        );
 
         autoTable(doc, {
+          ...opcionesTabla(doc, { tamano: 7 }),
           startY: y,
-          head: subHead,
-          body: subBody,
-          theme: "grid",
-          styles: {
-            fontSize: 7,
-            cellPadding: 1.5,
-            lineColor: [128, 128, 128],
-            lineWidth: 0.2,
-          },
-          headStyles: {
-            fillColor: [100, 116, 139],
-            textColor: [255, 255, 255],
-            fontStyle: "bold",
-            fontSize: 7,
-            halign: "center",
-          },
+          head: [["N.º", "Nombre", "C.C.", "Cargo", "Puntaje", "%", "Estado"]],
+          body: plResults.map((r, i) => [
+            String(i + 1),
+            celdaPdf(r.nombres),
+            celdaPdf(r.cedula),
+            celdaPdf(r.cargo),
+            `${formatearNumero(r.puntajeObtenido, 2)} / ${formatearNumero(r.puntajeMaximo, 2)}`,
+            formatearPorcentaje(r.porcentaje, 2),
+            {
+              content: celdaPdf(r.estado),
+              styles: estiloResultado(r.estado !== "Aprobada"),
+            },
+          ]),
           columnStyles: {
-            0: { halign: "center", cellWidth: 8 },
+            0: { halign: "center", cellWidth: 10 },
             1: { cellWidth: "auto" },
             2: { halign: "center", cellWidth: 22 },
             3: { cellWidth: 30 },
             4: { halign: "center", cellWidth: 24 },
-            5: { halign: "center", cellWidth: 16 },
+            5: { halign: "center", cellWidth: 18 },
             6: { halign: "center", cellWidth: 22 },
           },
-          didParseCell: (data) => {
-            if (data.section === "body" && data.column.index === 6) {
-              const val = data.cell.raw as string;
-              if (val === "Aprobada") {
-                data.cell.styles.textColor = [22, 163, 74];
-                data.cell.styles.fontStyle = "bold";
-              } else if (val === "No Aprobada") {
-                data.cell.styles.textColor = [220, 38, 38];
-                data.cell.styles.fontStyle = "bold";
-              }
-            }
-          },
-          margin: { left: margin, right: margin },
         });
 
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        y = (doc as any).lastAutoTable?.finalY || y + 30;
-        y += 8;
+        y = finTabla(doc) + 6;
       }
     }
 
     // ── Conferencista signature section ──────────────────
-    const sigSectionH = 35;
-    if (y + sigSectionH > pageHeight - 15) {
-      doc.addPage();
-      y = margin;
-    }
+    y = asegurarEspacio(doc, y + 2, 14 + 18 + 17 + 4);
+    y = tituloSeccion(doc, "Firma del conferencista", y);
+    y += 2;
+    // Una sola firma: `bloqueFirmas` le daría todo el ancho de la hoja. Con
+    // márgenes más amplios queda centrada y del ancho de una firma normal.
+    const pageWidth = doc.internal.pageSize.getWidth();
+    bloqueFirmas(
+      doc,
+      [{ rol: "Conferencista", nombre: conferencista, imagen: firmaConferencistaUrl || null }],
+      y,
+      { margenX: Math.max(MARGEN_X, (pageWidth - 90) / 2) }
+    );
 
-    y += 4;
-    const halfW = (contentWidth - 10) / 2;
-
-    // Left box: Conferencista name
-    doc.setFillColor(239, 239, 239);
-    doc.setDrawColor(128, 128, 128);
-    doc.setLineWidth(0.3);
-    doc.rect(margin, y, 50, 8, "FD");
-    doc.setFontSize(8);
-    doc.setFont("helvetica", "bold");
-    doc.setTextColor(0, 0, 0);
-    doc.text("CONFERENCISTA:", margin + 2, y + 5.5);
-    doc.setFillColor(255, 255, 255);
-    doc.rect(margin + 50, y, halfW - 50, 8, "FD");
-    doc.setFont("helvetica", "normal");
-    doc.text(conferencista, margin + 52, y + 5.5);
-
-    // Right box: Conferencista firma
-    const firmaBoxX = margin + halfW + 10;
-    doc.setFillColor(239, 239, 239);
-    doc.rect(firmaBoxX, y, 55, 8, "FD");
-    doc.setFont("helvetica", "bold");
-    doc.text("FIRMA DEL CONFERENCISTA:", firmaBoxX + 2, y + 5.5);
-    doc.setFillColor(255, 255, 255);
-    doc.rect(firmaBoxX + 55, y, halfW - 55, 8 + 20, "FD");
-
-    y += 8;
-
-    // Signature image area below
-    doc.setFillColor(250, 251, 254);
-    doc.rect(margin, y, halfW, 20, "FD");
-    // Empty space below name (reserved)
-
-    if (firmaConferencistaUrl) {
-      try {
-        const ext = firmaConferencistaUrl.startsWith("data:image/jpeg") ? "JPEG" : "PNG";
-        const b64 = firmaConferencistaUrl.includes(",") ? firmaConferencistaUrl.split(",")[1] : firmaConferencistaUrl;
-        doc.addImage(b64, ext, firmaBoxX + 57, y, halfW - 60, 18, undefined, "FAST");
-      } catch { /* skip image */ }
-    }
-
-    // ── Footer on all pages ─────────────────────────────
-    const totalPages = doc.getNumberOfPages();
-    for (let p = 1; p <= totalPages; p++) {
-      doc.setPage(p);
-      doc.setFontSize(7);
-      doc.setTextColor(150, 150, 150);
-      doc.setFont("helvetica", "normal");
-      const ph = doc.internal.pageSize.getHeight();
-      doc.text(
-        `Sirius SG-SST · Informe de Evaluaciones · Generado el ${new Date().toLocaleDateString("es-CO", { timeZone: "America/Bogota", year: "numeric", month: "long", day: "numeric" })}`,
-        pageWidth / 2,
-        ph - 8,
-        { align: "center" }
-      );
-      doc.text(`Página ${p} de ${totalPages}`, pageWidth - margin, ph - 8, { align: "right" });
-    }
+    aplicarMembreteYPie(doc, FORMATO);
 
     // ── Return PDF ──────────────────────────────────────
     const pdfBuffer = Buffer.from(doc.output("arraybuffer"));
+    const filename = nombreArchivo(FORMATO, "pdf", fecha || "informe");
 
     return new NextResponse(pdfBuffer, {
       status: 200,
       headers: {
         "Content-Type": "application/pdf",
-        "Content-Disposition": `attachment; filename="Evaluaciones_${fecha || "informe"}.pdf"`,
+        "Content-Disposition": `attachment; filename="${filename}"`,
       },
     });
   } catch (err) {

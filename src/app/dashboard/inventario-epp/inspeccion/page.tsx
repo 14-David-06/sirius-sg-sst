@@ -1,5 +1,6 @@
 "use client";
 
+import { nombreDescarga } from "@/shared/utils";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
@@ -426,7 +427,7 @@ export default function InspeccionEPPPage() {
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `Inspeccion_EPP_${fechaInspeccion}.xlsx`;
+      a.download = nombreDescarga(res, `Inspeccion_EPP_${fechaInspeccion}.xlsx`);
       document.body.appendChild(a);
       a.click();
       window.URL.revokeObjectURL(url);

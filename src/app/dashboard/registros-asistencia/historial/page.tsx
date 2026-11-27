@@ -1,5 +1,6 @@
 "use client";
 
+import { nombreDescarga } from "@/shared/utils";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
@@ -487,7 +488,7 @@ export default function HistorialRegistrosPage() {
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `Asistencia_${nombreEvento.replace(/\s+/g, "_")}.xlsx`;
+      a.download = nombreDescarga(res, `Asistencia_${nombreEvento.replace(/\s+/g, "_")}.xlsx`);
       document.body.appendChild(a);
       a.click();
       window.URL.revokeObjectURL(url);
