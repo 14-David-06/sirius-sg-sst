@@ -4,6 +4,12 @@ const nextConfig: NextConfig = {
   /* config options here */
   allowedDevOrigins: ["192.168.1.234"],
   reactCompiler: true,
+  experimental: {
+    // Política de `next upgrade --agent` y de los avisos de actualización en
+    // `next dev`/`next build`: solo avisa cuando la versión instalada tiene un
+    // aviso de seguridad publicado.
+    agentUpgrade: "security",
+  },
   // Temporal: ignorar errores de TypeScript en build debido a bug en Next.js 16.2.4
   // con generación de routes.d.ts cuando hay muchos endpoints
   typescript: {
