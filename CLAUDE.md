@@ -304,6 +304,27 @@ de dotación. La pantalla `inventario-epp/entregas` filtra por colaborador,
 estado, firma y periodo, y esos filtros son los que viajan a las descargas:
 lo que se ve en pantalla es lo que se imprime.
 
+**Evaluaciones interactivas (Nov 2026).** Capacitaciones hechas en HTML
+(escenas, juegos, quiz final) que se presentan como fueron diseñadas: el
+archivo vive en `public/evaluaciones/` (fotos optimizadas en `img/`, capa de
+diseño `#capa-diseno` al final del `<head>`, motor del quiz intacto) y
+`EvaluacionInteractiva.tsx` lo abre a pantalla completa en un iframe del mismo
+origen. Al cargar le inyecta un puente
+(`PUENTE_JS` en `src/lib/evaluaciones/interactivas.ts`) que envuelve el motor
+del quiz que comparten estos HTML (`QZ`, `cQ`, `ansQ`, `initQuiz`,
+`showResult`) y le pasa las respuestas a la app, que las guarda con el mismo
+`/api/evaluaciones/responder` de siempre.
+
+- La plantilla se reconoce por su **código** en `EVALUACIONES_INTERACTIVAS`;
+  `plantilla/[id]` devuelve `interactiva: "/evaluaciones/…html"` y no baraja
+- Sus preguntas del banco son copia exacta del `QZ` del HTML. Las crea
+  `npm run evaluacion:interactiva` (idempotente, con `--dry-run`)
+- Se califica solo el quiz final (lo mismo que muestra el HTML). Mínimo 60 %:
+  coincide con el corte del HTML entre «En entrenamiento» y los rangos que aprueban
+- Repetir la capacitación tras aprobar no crea otro registro; tras reprobar,
+  cada vuelta es un intento nuevo
+- Ver `docs/modulos/evaluaciones/EVALUACIONES_INTERACTIVAS.md`
+
 ### Módulos de Inspecciones (Completados)
 
 | Módulo | API | Dashboard | Estado | Detalles |
@@ -663,6 +684,7 @@ npm run check:mcp                   # Catálogos del conector vs. los de la app
 npm run eventos:listar             # Lista los últimos 20 eventos con información detallada
 npm run eventos:buscar <fecha>     # Busca eventos por fecha (formato: 2026-08-26)
 npm run evaluacion:habilitar <recordId> [nombre]  # Habilita evaluación en un evento existente
+npm run evaluacion:interactiva -- <eventoId> <codigo…> [--programacion=recX] [--dry-run]  # Evaluaciones en HTML
 
 # Type-check. Se filtra .next/ por el bug de routes.d.ts en Next.js 16.2.4
 npx tsc --noEmit | grep -v "^\.next/"

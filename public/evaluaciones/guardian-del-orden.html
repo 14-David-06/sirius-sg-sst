@@ -1,0 +1,632 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Operación 5S: Guardián del Orden · Sirius</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap">
+<style>
+*{box-sizing:border-box;margin:0;padding:0;}
+:root{--bg:#161B22;--surface:#1F2630;--surface2:#28313E;--warm:#F4EFE6;--muted:#8A8A80;--dim:rgba(244,239,230,.55);--green:#2D6A4F;--green2:#3A8562;--green3:#22C55E;--orange:#E76F00;--orange2:#F28C2A;--hazard:#FBBF24;--danger:#D64045;--border:rgba(255,255,255,.07);--border2:rgba(255,255,255,.12);--radius:12px;}
+html,body{background:var(--bg);color:var(--warm);font-family:'Plus Jakarta Sans',system-ui,sans-serif;min-height:100vh;}
+.screen{display:none;min-height:100vh;flex-direction:column;opacity:0;transition:opacity .3s ease;}
+.screen.active{display:flex;opacity:1;}
+#s0{min-height:auto;}
+.hdr{background:rgba(22,27,34,.97);backdrop-filter:blur(16px);padding:12px 20px;display:flex;align-items:center;gap:12px;position:sticky;top:0;z-index:300;border-bottom:1px solid var(--border);}
+.hdr img{height:28px;object-fit:contain;}
+.hdr-t{font-size:12px;font-weight:600;color:var(--dim);flex:1;}
+.hdr-code{font-size:11px;color:var(--green3);font-weight:600;background:rgba(45,106,79,.2);padding:3px 8px;border-radius:5px;}
+.pbar-wrap{background:rgba(255,255,255,.04);height:2px;}
+.pbar-fill{height:100%;background:linear-gradient(90deg,var(--green),var(--green2));transition:width .5s ease;}
+.ca{flex:1;overflow-y:auto;padding-bottom:24px;}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:20px 18px;margin:12px 16px 0;}
+.card-green{border-color:rgba(45,106,79,.3);background:rgba(45,106,79,.06);}
+.eyebrow{font-size:11px;font-weight:700;letter-spacing:2px;color:var(--green2);text-transform:uppercase;margin-bottom:10px;}
+.title{font-weight:800;font-size:22px;color:var(--warm);margin-bottom:10px;line-height:1.2;}
+.subtitle{font-size:14px;color:var(--dim);line-height:1.65;}
+.nav-btn{display:block;width:calc(100% - 32px);margin:14px 16px 0;padding:16px 20px;border:none;border-radius:var(--radius);font-family:'Plus Jakarta Sans',sans-serif;font-weight:700;font-size:15px;cursor:pointer;transition:all .2s;}
+.btn-primary{background:linear-gradient(135deg,var(--green),#1E5A3A);color:#fff;}
+.btn-primary:hover{filter:brightness(1.08);transform:translateY(-1px);}
+.btn-primary:disabled{background:rgba(255,255,255,.1);color:rgba(255,255,255,.3);cursor:not-allowed;transform:none;filter:none;}
+.btn-ghost{background:transparent;border:1px solid var(--border2);color:var(--warm);}
+
+/* HERO SLIDER */
+.hero-wrap{display:flex;flex-direction:column;}
+.hero-slider{position:relative;width:100%;height:290px;overflow:hidden;flex-shrink:0;}
+.slide{position:absolute;inset:0;opacity:0;transition:opacity 1s ease;overflow:hidden;}
+.slide.active{opacity:1;}
+.slide img{width:100%;height:100%;object-fit:cover;display:block;}
+.slide-overlay{position:absolute;inset:0;background:linear-gradient(to bottom,rgba(0,0,0,.3) 0%,rgba(22,27,34,0) 50%,rgba(22,27,34,.75) 100%);pointer-events:none;}
+.slider-dots{position:absolute;bottom:10px;left:0;right:0;display:flex;justify-content:center;gap:6px;z-index:5;}
+.sdot{width:6px;height:6px;border-radius:50%;background:rgba(255,255,255,.4);border:none;cursor:pointer;padding:0;transition:all .3s;}
+.sdot.active{background:#fff;width:18px;border-radius:3px;}
+.slide-label{position:absolute;bottom:28px;left:14px;font-size:10px;color:rgba(255,255,255,.65);letter-spacing:.5px;font-weight:600;z-index:4;}
+.btn-ajuste{position:absolute;top:10px;right:10px;z-index:20;background:rgba(0,0,0,.55);backdrop-filter:blur(6px);border:1px solid rgba(255,255,255,.25);color:#fff;border-radius:7px;padding:5px 11px;font-size:11px;font-weight:700;cursor:pointer;font-family:'Plus Jakarta Sans',sans-serif;}
+.panel-ajuste{position:absolute;top:38px;right:10px;z-index:30;background:rgba(15,20,25,.95);backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.15);border-radius:10px;padding:12px 14px;width:230px;display:none;}
+.panel-ajuste.open{display:block;}
+.pa-title{font-size:11px;font-weight:800;color:rgba(255,255,255,.7);letter-spacing:1px;text-transform:uppercase;margin-bottom:10px;}
+.pa-row{margin-bottom:10px;}
+.pa-label{font-size:11px;color:rgba(255,255,255,.6);margin-bottom:4px;display:flex;justify-content:space-between;}
+.pa-label span{color:var(--green3);font-weight:700;}
+.pa-slider{width:100%;height:4px;border-radius:2px;accent-color:#2D6A4F;cursor:pointer;}
+.pa-close{width:100%;margin-top:8px;padding:7px;background:rgba(45,106,79,.8);border:none;border-radius:6px;color:#fff;font-size:12px;font-weight:700;cursor:pointer;font-family:'Plus Jakarta Sans',sans-serif;}
+
+/* HERO CONTENT */
+.hero-content{padding:10px 20px 20px;}
+.logo-row{padding:12px 0 0;display:flex;align-items:center;gap:10px;}
+.logo-row img{height:26px;opacity:.9;}
+.code-pill{font-size:10px;font-weight:700;color:var(--green3);letter-spacing:1px;border:1px solid rgba(34,197,94,.3);padding:3px 10px;border-radius:4px;}
+.hero-eyebrow{font-size:11px;font-weight:800;letter-spacing:4px;color:var(--green2);margin:12px 0 4px;text-transform:uppercase;}
+.hero-title{font-weight:800;font-size:46px;line-height:.95;color:var(--warm);margin-bottom:12px;}
+.hero-title .hl{color:var(--green2);}
+.hero-sub{font-size:14px;color:var(--dim);line-height:1.6;margin-bottom:16px;padding-left:14px;border-left:2px solid var(--green);}
+.pills{display:flex;gap:10px;margin-bottom:16px;flex-wrap:wrap;}
+.pill{background:rgba(255,255,255,.05);border:1px solid var(--border);border-radius:8px;padding:8px 12px;text-align:center;flex:1;min-width:60px;}
+.pill-n{display:block;font-weight:800;font-size:19px;color:var(--green2);}
+.pill-l{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;}
+.btn-hero{width:100%;padding:17px;background:linear-gradient(135deg,var(--green),#1E5A3A);color:#fff;border:none;border-radius:var(--radius);font-family:'Plus Jakarta Sans',sans-serif;font-weight:800;font-size:16px;cursor:pointer;transition:all .2s;text-transform:uppercase;letter-spacing:.5px;}
+.btn-hero:hover{filter:brightness(1.1);transform:translateY(-2px);}
+.w-note{font-size:10px;color:rgba(255,255,255,.25);text-align:center;margin-top:8px;}
+
+/* INTRO */
+.stat-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0;}
+.stat-box{background:rgba(45,106,79,.08);border:1px solid rgba(45,106,79,.2);border-radius:10px;padding:14px;text-align:center;}
+.stat-n{display:block;font-weight:800;font-size:28px;color:var(--green2);}
+.stat-l{font-size:11px;color:var(--muted);line-height:1.4;margin-top:4px;}
+.risk-row{display:flex;gap:12px;padding:11px 13px;background:rgba(255,255,255,.04);border-radius:9px;margin-bottom:7px;border-left:3px solid var(--green);}
+.norma-row{display:flex;gap:10px;margin-bottom:11px;align-items:flex-start;}
+.norma-num{width:24px;height:24px;background:var(--green);color:#fff;border-radius:5px;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:800;flex-shrink:0;margin-top:1px;}
+.norma-t{font-size:13px;color:var(--dim);line-height:1.5;}
+
+/* GAME */
+.game-status{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);margin:12px 16px 0;}
+.game-status-label{font-size:12px;color:var(--muted);}
+.game-counter{font-weight:800;font-size:20px;color:var(--green2);}
+.game-hint{margin:8px 16px 0;padding:10px 14px;background:rgba(251,191,36,.07);border:1px solid rgba(251,191,36,.18);border-left:3px solid var(--hazard);border-radius:9px;}
+.game-hint p{font-size:12px;color:rgba(251,191,36,.85);line-height:1.5;}
+.scene-wrapper{position:relative;width:calc(100% - 32px);margin:10px 16px 0;border-radius:var(--radius);overflow:hidden;border:1px solid var(--border2);background:#000;}
+.scene-wrapper img{width:100%;height:auto;display:block;}
+.p-btn{position:absolute;cursor:pointer;border:none;background:transparent;padding:0;z-index:10;transform:translate(-50%,-50%);transition:transform .2s;}
+.p-btn:hover:not([disabled]){transform:translate(-50%,-50%) scale(1.12);}
+.p-hit{width:66px;height:66px;border-radius:50%;background:rgba(255,255,255,.08);border:2.5px solid rgba(255,255,255,.35);display:flex;align-items:center;justify-content:center;transition:all .3s;}
+.p-btn:hover:not([disabled]) .p-hit{background:rgba(255,255,255,.2);border-color:rgba(255,255,255,.7);}
+.p-hit.found{background:rgba(34,197,94,.85);border-color:#22C55E;animation:found-pop .4s ease;}
+@keyframes found-pop{0%{transform:scale(.8)}60%{transform:scale(1.15)}100%{transform:scale(1)}}
+.p-check{font-size:24px;color:#fff;font-weight:900;display:none;}
+.p-hit.found .p-check{display:block;}
+.found-panel{margin:10px 16px 0;padding:12px 14px;background:rgba(34,197,94,.07);border:1px solid rgba(34,197,94,.2);border-radius:9px;}
+.found-counter-t{font-size:12px;font-weight:700;color:var(--green3);margin-bottom:8px;}
+.found-tags{display:flex;flex-wrap:wrap;gap:5px;}
+.found-tag{background:var(--green);color:#fff;border-radius:5px;padding:3px 9px;font-size:11px;font-weight:600;animation:tag-in .3s ease;}
+@keyframes tag-in{from{transform:scale(0);opacity:0}to{transform:scale(1);opacity:1}}
+.found-hint{font-size:11px;color:var(--muted);margin-top:7px;}
+.pel-desc-box{margin:8px 16px 0;padding:16px;background:var(--surface2);border:1px solid var(--border2);border-radius:var(--radius);display:none;animation:slide-in .3s ease;}
+@keyframes slide-in{from{transform:translateY(-6px);opacity:0}to{transform:translateY(0);opacity:1}}
+.pel-num-badge{display:inline-block;width:28px;height:28px;border-radius:50%;background:var(--danger);color:#fff;font-weight:900;font-size:14px;text-align:center;line-height:28px;margin-right:8px;vertical-align:middle;}
+.pel-name{font-weight:700;font-size:14px;color:var(--orange2);margin-bottom:8px;display:flex;align-items:center;}
+.pel-section{margin-bottom:8px;}
+.pel-section-title{font-size:10px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;margin-bottom:4px;}
+.pel-why .pel-section-title{color:rgba(239,68,68,.8);}
+.pel-prev .pel-section-title{color:rgba(34,197,94,.8);}
+.pel-text{font-size:12px;color:var(--dim);line-height:1.55;}
+.lock-notice{margin:8px 16px 0;padding:10px 14px;background:rgba(231,111,0,.08);border:1px solid rgba(231,111,0,.2);border-radius:9px;display:none;}
+.lock-notice p{font-size:12px;color:rgba(231,111,0,.85);}
+
+/* 5S */
+.s5-img{width:100%;border-radius:9px;overflow:hidden;margin-bottom:14px;border:1px solid var(--border);}
+.s5-example{padding:12px 14px;background:rgba(255,255,255,.04);border-radius:8px;border-left:3px solid var(--green);margin-bottom:12px;}
+.s5-example p{font-size:12px;color:var(--dim);line-height:1.55;}
+.s5-microreto{padding:12px 14px;background:rgba(45,106,79,.08);border:1px solid rgba(45,106,79,.2);border-radius:9px;margin-bottom:4px;}
+.s5-reto-q{font-size:13px;font-weight:600;color:var(--warm);margin-bottom:10px;}
+.s5-opts{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
+.s5-opt{padding:9px 12px;border:1px solid var(--border2);border-radius:8px;background:transparent;color:var(--warm);font-size:12px;cursor:pointer;transition:all .2s;text-align:left;line-height:1.4;font-family:'Plus Jakarta Sans',sans-serif;}
+.s5-opt:hover{border-color:var(--green);background:rgba(45,106,79,.08);}
+.s5-opt.s5-ok{border-color:var(--green3);background:rgba(34,197,94,.1);color:var(--green3);}
+.s5-opt.s5-ko{border-color:var(--danger);background:rgba(214,64,69,.1);color:var(--danger);}
+.s5-reto-fb{font-size:12px;line-height:1.5;padding:8px 12px;border-radius:7px;margin-top:8px;display:none;}
+.s5-reto-fb.ok{background:rgba(34,197,94,.08);border:1px solid rgba(34,197,94,.2);color:rgba(34,197,94,.9);}
+.s5-reto-fb.ko{background:rgba(214,64,69,.08);border:1px solid rgba(214,64,69,.2);color:rgba(214,64,69,.9);}
+.dots{display:flex;justify-content:center;gap:5px;padding:8px 0;}
+.dot{width:5px;height:5px;border-radius:50%;background:rgba(255,255,255,.18);transition:all .3s;}
+.dot.active{background:var(--green2);width:16px;border-radius:3px;}
+.dot.done{background:rgba(45,106,79,.5);}
+
+/* QUIZ */
+.quiz-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;}
+.q-cnt{font-weight:700;font-size:18px;color:var(--green2);}
+.q-score{background:rgba(45,106,79,.12);border:1px solid rgba(45,106,79,.25);color:var(--green2);font-size:12px;font-weight:700;padding:5px 11px;border-radius:5px;}
+.q-txt{font-size:15px;font-weight:600;color:var(--warm);margin-bottom:16px;line-height:1.5;}
+.q-opt{display:flex;align-items:center;gap:10px;width:100%;padding:12px 15px;margin-bottom:8px;background:rgba(255,255,255,.04);border:1px solid var(--border);border-radius:9px;text-align:left;cursor:pointer;transition:all .2s;color:var(--warm);font-family:'Plus Jakarta Sans',sans-serif;}
+.q-opt:hover:not([disabled]){border-color:rgba(45,106,79,.4);background:rgba(45,106,79,.07);}
+.q-letter{width:26px;height:26px;background:rgba(255,255,255,.07);border-radius:5px;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:12px;color:var(--green2);flex-shrink:0;}
+.q-text{font-size:13px;line-height:1.4;}
+.q-ok{border-color:var(--green3)!important;background:rgba(34,197,94,.08)!important;}
+.q-ok .q-letter{background:var(--green3);color:#fff;}
+.q-ko{border-color:var(--danger)!important;background:rgba(214,64,69,.08)!important;}
+.q-ko .q-letter{background:var(--danger);color:#fff;}
+.q-fb{padding:12px 14px;border-radius:9px;font-size:13px;line-height:1.55;margin-top:4px;display:none;}
+.q-fb-ok{background:rgba(34,197,94,.07);border:1px solid rgba(34,197,94,.2);color:rgba(244,239,230,.85);}
+.q-fb-ko{background:rgba(214,64,69,.07);border:1px solid rgba(214,64,69,.2);color:rgba(244,239,230,.85);}
+.q-nxt{display:block;width:100%;padding:14px;background:linear-gradient(135deg,var(--green),#1E5A3A);color:#fff;border:none;border-radius:9px;font-family:'Plus Jakarta Sans',sans-serif;font-weight:700;font-size:15px;cursor:pointer;text-transform:uppercase;margin-top:12px;}
+
+/* RESULTADO */
+.res-wrap{padding:30px 20px;text-align:center;}
+.res-badge{width:160px;height:160px;border-radius:50%;background:linear-gradient(135deg,var(--surface2),var(--surface));border:4px solid var(--green2);display:flex;flex-direction:column;align-items:center;justify-content:center;margin:0 auto 20px;animation:badge-pop .65s cubic-bezier(.34,1.56,.64,1);}
+@keyframes badge-pop{0%{transform:scale(0);opacity:0}100%{transform:scale(1);opacity:1}}
+.res-pct{font-weight:800;font-size:50px;color:var(--green2);line-height:1;}
+.res-label{font-size:10px;color:var(--muted);letter-spacing:1.5px;margin-top:3px;}
+.res-stars{display:flex;justify-content:center;gap:5px;margin:12px 0;}
+.star{font-size:22px;}
+.star-on{color:var(--hazard);}
+.star-off{color:rgba(255,255,255,.12);}
+.res-rank{font-weight:800;font-size:16px;letter-spacing:1.5px;text-transform:uppercase;padding:7px 20px;border-radius:7px;display:inline-block;margin:10px 0;}
+.rank-gold{background:rgba(45,106,79,.15);color:var(--green2);border:1px solid rgba(45,106,79,.4);}
+.rank-silver{background:rgba(192,192,192,.08);color:#C0C0C0;border:1px solid rgba(192,192,192,.22);}
+.rank-bronze{background:rgba(231,111,0,.1);color:var(--orange2);border:1px solid rgba(231,111,0,.25);}
+.res-det{font-size:13px;color:var(--muted);margin-bottom:8px;}
+.res-msg-box{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px;margin:14px 0;text-align:left;}
+.res-msg-box p{font-size:13px;color:var(--dim);line-height:1.6;}
+.res-capture{background:rgba(45,106,79,.07);border:1px solid rgba(45,106,79,.2);border-radius:10px;padding:14px;margin:12px 0;text-align:left;}
+.res-capture p{font-size:12px;color:var(--dim);line-height:1.5;}
+.res-capture strong{color:var(--green2);}
+.res-commit{background:rgba(34,197,94,.06);border:1px solid rgba(34,197,94,.18);border-radius:10px;padding:14px;margin:10px 0;text-align:left;}
+.res-commit p{font-size:12px;color:var(--dim);line-height:1.5;}
+.res-commit strong{color:var(--green3);}
+.res-footer{font-size:10px;color:rgba(255,255,255,.18);margin-top:16px;line-height:1.6;}
+</style>
+<style id="capa-diseno">
+/* ── Capa de diseño Sirius (dic 2026): se aplica sobre los estilos originales ── */
+:root{--acento:#3A8562;--acento-suave:rgba(58,133,98,.12);}
+html{background:#04060b;}
+body{background:var(--bg);-webkit-font-smoothing:antialiased;}
+@media (min-width:640px){
+  html{background:radial-gradient(900px 520px at 50% -8%,var(--acento-suave),transparent 70%),#04060b;}
+  body{max-width:560px;margin:0 auto;box-shadow:0 0 0 1px rgba(255,255,255,.06),0 40px 140px rgba(0,0,0,.65);}
+}
+/* Portada: proporción fija en vez de 290 px, y un acercamiento lento en la foto activa */
+.hero-slider{height:auto;aspect-ratio:4/3;max-height:66vh;}
+.slide img{transform:scale(1.07);transition:transform 7s ease-out;will-change:transform;}
+.slide.active img{transform:scale(1);}
+.slide-overlay{background:linear-gradient(to bottom,rgba(0,0,0,.28) 0%,rgba(0,0,0,0) 38%,rgba(0,0,0,0) 58%,var(--bg) 100%);}
+.slide-label{font-size:11px;bottom:30px;left:20px;color:rgba(255,255,255,.8);text-shadow:0 1px 6px rgba(0,0,0,.6);}
+.hero-content{padding:4px 22px 30px;}
+.hero-title{font-size:clamp(42px,12vw,56px);letter-spacing:-.02em;}
+.hero-sub{font-size:15px;line-height:1.65;}
+.pill{border-radius:12px;padding:11px 10px;}
+.btn-hero{border-radius:14px;box-shadow:0 14px 34px -14px var(--acento);}
+.w-note{color:rgba(255,255,255,.42);line-height:1.5;}
+/* Tarjetas y lectura */
+.card{border-radius:16px;padding:22px 20px;margin:14px 16px 0;background-image:linear-gradient(180deg,rgba(255,255,255,.035),rgba(255,255,255,0));}
+.title{font-size:23px;letter-spacing:-.01em;}
+.subtitle,.norma-t,.pel-text,.tip-text,.fb-text,.sc-txt,.ck-t{line-height:1.7;}
+.risk-row,.check-row{border-radius:10px;}
+.nav-btn{border-radius:14px;margin-top:18px;margin-bottom:10px;}
+.btn-primary{box-shadow:0 12px 30px -14px var(--acento);}
+.hdr{padding:12px 18px;}
+/* Escenas: la foto completa en 16:9, sin recortar los costados */
+.scene-bg{height:auto;aspect-ratio:16/9;border-radius:14px;box-shadow:0 16px 40px -18px rgba(0,0,0,.8);}
+.scene-bg img{height:100%!important;border-radius:14px!important;}
+.choice-card,.q-opt{border-radius:12px;}
+.q-txt{font-size:16px;}
+/* Inspección fotográfica: puntos proporcionales a la pantalla */
+.scene-wrapper{border-radius:14px;box-shadow:0 16px 40px -18px rgba(0,0,0,.8);}
+.p-hit{width:clamp(38px,11vw,58px);height:clamp(38px,11vw,58px);}
+.s5-img{border-radius:12px;}
+/* Resultado */
+.res-msg-box,.res-capture,.res-commit{border-radius:14px;}
+@media (prefers-reduced-motion:reduce){.slide img{transition:none;transform:none;}}
+</style>
+</head>
+<body>
+
+<!-- BIENVENIDA -->
+<div class="screen active" id="s0">
+<div class="hero-wrap">
+<div class="hero-slider" id="hero-slider">
+  <div class="slide active" id="slide0"><img src="img/5s/portada-1.webp" alt="Planta de Pirólisis Sirius" style="object-position:center center;"></div>
+  <div class="slide" id="slide1"><img src="img/5s/portada-2.webp" alt="Laboratorio de Bioinsumos Sirius" style="object-position:center 18%;"></div>
+  <div class="slide" id="slide2"><img src="img/5s/portada-3.webp" alt="Proceso en Laboratorio Sirius" style="object-position:center 22%;"></div>
+  <div class="slide" id="slide3"><img src="img/5s/portada-4.webp" alt="Planta de Pirólisis Sirius" style="object-position:center center;"></div>
+  <div class="slide-overlay"></div>
+  <div class="slide-label" id="slide-label">Planta de Pirólisis · Sirius</div>
+  <div class="slider-dots">
+    <button class="sdot active" onclick="goSlide(0)"></button>
+    <button class="sdot" onclick="goSlide(1)"></button>
+    <button class="sdot" onclick="goSlide(2)"></button>
+    <button class="sdot" onclick="goSlide(3)"></button>
+  </div>
+</div>
+<div class="hero-content">
+  <div class="logo-row"><img id="logo-w" alt="Sirius"><span class="code-pill">SG-SST · 1.22</span></div>
+  <div class="hero-eyebrow">⏳ Operación</div>
+  <div class="hero-title"><span class="hl">5S</span><br>Guardián</div>
+  <p class="hero-sub">Aprende las 5 prácticas de orden, inspecciona el área real de Sirius y pon a prueba tus conocimientos. ¿Estás listo para ser el Guardián del Orden?</p>
+  <div class="pills">
+    <div class="pill"><span class="pill-n">5S</span><span class="pill-l">Prácticas</span></div>
+    <div class="pill"><span class="pill-n">8</span><span class="pill-l">Peligros</span></div>
+    <div class="pill"><span class="pill-n">8</span><span class="pill-l">Preguntas</span></div>
+  </div>
+  <button class="btn-hero" onclick="go('s1')">▶&nbsp; Iniciar capacitación</button>
+  <div class="w-note">GTC 45 · Res. 2400/79 · Decreto 1072/15 · NTC 1461 · Metodología 5S</div>
+</div>
+</div>
+</div>
+
+<!-- INTRO -->
+<div class="screen" id="s1">
+<div class="hdr"><img id="logo1" alt="Sirius"><span class="hdr-t">Operación 5S: Guardián del Orden</span><span class="hdr-code">1.22</span></div>
+<div class="pbar-wrap"><div class="pbar-fill" style="width:7%"></div></div>
+<div class="ca">
+<div class="card">
+<div class="eyebrow">Briefing del Guardián</div>
+<div class="title">¿Qué es el riesgo locativo?</div>
+<p class="subtitle" style="margin-bottom:16px;">Según la <strong style="color:var(--green2)">GTC 45</strong>, el riesgo locativo es el derivado de las características físicas del lugar de trabajo que pueden generar accidentes por caídas, golpes o aplastamientos.</p>
+<div class="stat-grid">
+<div class="stat-box"><span class="stat-n">30%</span><span class="stat-l">De accidentes laborales son por riesgo locativo (Fasecolda, 2023)</span></div>
+<div class="stat-box"><span class="stat-n">#1</span><span class="stat-l">Causa de accidentes en bodegas y zonas de producción industrial</span></div>
+</div>
+<div style="height:12px;"></div>
+<div class="risk-row"><span style="font-size:17px;">&#128230;</span><span style="font-size:13px;color:var(--dim);line-height:1.5;">Materiales mal apilados en bodega y planta de pirólisis</span></div>
+<div class="risk-row"><span style="font-size:17px;">&#128167;</span><span style="font-size:13px;color:var(--dim);line-height:1.5;">Pisos resbaladizos por líquidos o residuos de biomasa</span></div>
+<div class="risk-row"><span style="font-size:17px;">&#128683;</span><span style="font-size:13px;color:var(--dim);line-height:1.5;">Rutas de evacuación bloqueadas por equipos o materiales</span></div>
+<div class="risk-row"><span style="font-size:17px;">⚠</span><span style="font-size:13px;color:var(--dim);line-height:1.5;">Señalización ausente o deteriorada en zonas de riesgo</span></div>
+<div class="risk-row"><span style="font-size:17px;">&#129514;</span><span style="font-size:13px;color:var(--dim);line-height:1.5;">Reactivos sin rotulación SGH en el laboratorio de bioinsumos</span></div>
+</div>
+<div class="card card-green">
+<div class="eyebrow">Marco Normativo</div>
+<div class="norma-row"><div class="norma-num">1</div><p class="norma-t"><strong style="color:var(--green2)">GTC 45</strong> — Clasifica el riesgo locativo y establece criterios para su evaluación en empresas colombianas.</p></div>
+<div class="norma-row"><div class="norma-num">2</div><p class="norma-t"><strong style="color:var(--green2)">Resolución 2400 de 1979</strong> — Cap. II: orden y limpieza obligatorios en lugares de trabajo.</p></div>
+<div class="norma-row"><div class="norma-num">3</div><p class="norma-t"><strong style="color:var(--green2)">Decreto 1072 de 2015</strong> — La identificación de peligros locativos es obligatoria en la IPVR del SG-SST.</p></div>
+<div class="norma-row"><div class="norma-num">4</div><p class="norma-t"><strong style="color:var(--green2)">NTC 1461 y NTC 3458</strong> — Señalización de seguridad industrial y marcación de zonas en instalaciones.</p></div>
+</div>
+</div>
+<button class="nav-btn btn-primary" onclick="go('s-5s');s5Cur=0;render5S()">&#128218;&nbsp; Conocer las 5 prácticas de orden</button>
+</div>
+
+<!-- 5S -->
+<div class="screen" id="s-5s">
+<div class="hdr"><img id="logo-5s" alt="Sirius"><span class="hdr-t">5 Prácticas de Orden y Aseo</span><span class="hdr-code">5S</span></div>
+<div class="pbar-wrap"><div class="pbar-fill" id="s5-pbar" style="width:30%"></div></div>
+<div style="flex:1;overflow-y:auto;padding-bottom:16px;">
+<div id="s5-content" style="padding:0 16px;"></div>
+<div class="dots" id="s5-dots"></div>
+</div>
+<button class="nav-btn btn-primary" id="btn-5s-next" onclick="next5S()">Siguiente S &#8594;</button>
+</div>
+
+<!-- JUEGO -->
+<div class="screen" id="s-game">
+<div class="hdr"><img id="logo-g" alt="Sirius"><span class="hdr-t">Inspección de Área — Planta Sirius</span><span class="hdr-code">SCAN</span></div>
+<div class="pbar-wrap"><div class="pbar-fill" id="g-pbar" style="width:58%"></div></div>
+<div style="flex:1;overflow-y:auto;padding-bottom:16px;">
+<div class="game-status"><span class="game-status-label">Peligros identificados</span><span class="game-counter" id="found-count">0 / 8</span></div>
+<div class="game-hint"><p>●&nbsp; Toca cada número rojo en la imagen para identificar la condición insegura. Debes encontrar los 8 peligros para continuar.</p></div>
+<div class="scene-wrapper" id="scene-wrapper">
+<img src="img/5s/inspeccion.webp" alt="Área de inspección Sirius">
+<button class="p-btn" id="p1" style="left:47.5%;top:26.9%;" onclick="foundP(1)"><div class="p-hit" id="ph1"><span class="p-check">✓</span></div></button>
+<button class="p-btn" id="p2" style="left:16.9%;top:54.9%;" onclick="foundP(2)"><div class="p-hit" id="ph2"><span class="p-check">✓</span></div></button>
+<button class="p-btn" id="p3" style="left:14.8%;top:76.3%;" onclick="foundP(3)"><div class="p-hit" id="ph3"><span class="p-check">✓</span></div></button>
+<button class="p-btn" id="p4" style="left:35.9%;top:68.4%;" onclick="foundP(4)"><div class="p-hit" id="ph4"><span class="p-check">✓</span></div></button>
+<button class="p-btn" id="p5" style="left:54.1%;top:67.8%;" onclick="foundP(5)"><div class="p-hit" id="ph5"><span class="p-check">✓</span></div></button>
+<button class="p-btn" id="p6" style="left:68.8%;top:53.3%;" onclick="foundP(6)"><div class="p-hit" id="ph6"><span class="p-check">✓</span></div></button>
+<button class="p-btn" id="p7" style="left:84.6%;top:47.5%;" onclick="foundP(7)"><div class="p-hit" id="ph7"><span class="p-check">✓</span></div></button>
+<button class="p-btn" id="p8" style="left:83.1%;top:70.7%;" onclick="foundP(8)"><div class="p-hit" id="ph8"><span class="p-check">✓</span></div></button>
+</div>
+<div class="found-panel">
+<div class="found-counter-t" id="found-counter">0 de 8 condiciones inseguras identificadas</div>
+<div class="found-tags" id="found-tags"></div>
+<div class="found-hint" id="found-hint">Toca los números rojos en la fotografía para inspeccionar cada área.</div>
+</div>
+<div class="pel-desc-box" id="pel-desc"></div>
+<div class="lock-notice" id="lock-notice"><p>&#128274;&nbsp; Debes identificar los 8 peligros antes de continuar. Faltan: <span id="lock-count">8</span>.</p></div>
+</div>
+<button class="nav-btn btn-primary" onclick="tryGameNext()">Continuar al Quiz Final &#8594;</button>
+</div>
+
+<!-- QUIZ -->
+<div class="screen" id="s-quiz">
+<div class="hdr"><img id="logo-q" alt="Sirius"><span class="hdr-t">Quiz · Orden Visible</span><span class="hdr-code">1.22</span></div>
+<div class="pbar-wrap"><div class="pbar-fill" id="q-pbar"></div></div>
+<div class="ca">
+<div class="card">
+<div class="quiz-top"><span class="q-cnt" id="q-cnt">P1/8</span><span class="q-score" id="q-sc">0 / 0</span></div>
+<div class="q-txt" id="q-txt"></div>
+<div id="q-opts"></div>
+<div class="q-fb" id="q-fb"></div>
+<button class="q-nxt" id="q-nxt" onclick="nextQ()">Siguiente &#8594;</button>
+</div>
+</div>
+</div>
+
+<!-- RESULTADO -->
+<div class="screen" id="s-res">
+<div class="hdr"><img id="logo-r" alt="Sirius"><span class="hdr-t">Operación Completada</span><span class="hdr-code">1.22</span></div>
+<div class="ca">
+<div class="res-wrap">
+<div class="res-badge"><div class="res-pct" id="res-pct">0%</div><div class="res-label">PUNTUACIÓN</div></div>
+<div class="res-stars" id="res-stars"></div>
+<div class="res-rank" id="res-rank">GUARDIÁN DEL ORDEN</div>
+<div class="res-det" id="res-det"></div>
+<div class="res-msg-box"><p id="res-msg"></p></div>
+<div class="res-capture"><p><strong>&#9989; Resultado enviado:</strong><br>Tu puntuación se envía automáticamente al SG-SST de Sirius. La barra inferior confirma cuando queda registrada.</p></div>
+<div class="res-commit"><p><strong>✓ Mi compromiso Sirius:</strong><br>"Mantendré mi área de trabajo ordenada, limpia y señalizada. Si veo un peligro locativo, lo reportaré o corregiré de inmediato."</p></div>
+<div class="res-footer">Sirius Regenerative Solutions S.A.S. ZOMAC · NIT 901.377.064-8<br>SG-SST 2026 · FT-SST-019 · Campaña 1.22</div>
+</div>
+</div>
+<button class="nav-btn btn-ghost" style="margin-bottom:20px;" onclick="location.reload()">&#8635;&nbsp; Repetir capacitación</button>
+</div>
+
+<script>
+const LOGO_DATA="img/logo-sirius.png";
+document.querySelectorAll('img[id^="logo"]').forEach(i=>i.src=LOGO_DATA);
+
+// SLIDER
+const SLIDE_LABELS=['Planta de Pirólisis · Sirius','Laboratorio de Bioinsumos · Sirius','Proceso en Laboratorio · Sirius','Planta de Pirólisis · Sirius'];
+let curSlide=0;
+function goSlide(n){
+  document.querySelectorAll('.slide').forEach((s,i)=>{s.classList.toggle('active',i===n);});
+  document.querySelectorAll('.sdot').forEach((d,i)=>{d.classList.toggle('active',i===n);});
+  document.getElementById('slide-label').textContent=SLIDE_LABELS[n];
+  curSlide=n;
+}
+setInterval(()=>{goSlide((curSlide+1)%4);},4000);
+
+// AJUSTE FOTOS
+function cargarPosiciones(){
+  try{
+    const saved=localStorage.getItem('sirius_foto_pos');
+    if(saved){
+      const pos=JSON.parse(saved);
+      pos.forEach((p,i)=>{
+        const img=document.querySelector('#slide'+i+' img');
+        if(img)img.style.objectPosition='center '+p+'%';
+        const inp=document.getElementById('adj'+i);
+        const lbl=document.getElementById('v'+i);
+        if(inp)inp.value=p;
+        if(lbl)lbl.textContent=p+'%';
+      });
+    }
+  }catch(e){}
+}
+function ajustarFoto(idx,val){
+  const img=document.querySelector('#slide'+idx+' img');
+  if(img)img.style.objectPosition='center '+val+'%';
+  const lbl=document.getElementById('v'+idx);
+  if(lbl)lbl.textContent=val+'%';
+  goSlide(idx);
+  try{
+    const saved=localStorage.getItem('sirius_foto_pos');
+    const pos=saved?JSON.parse(saved):[50,18,22,50];
+    pos[idx]=parseInt(val);
+    localStorage.setItem('sirius_foto_pos',JSON.stringify(pos));
+  }catch(e){}
+}
+function toggleAjuste(e){
+  if(e)e.stopPropagation();
+  document.getElementById('panel-ajuste').classList.toggle('open');
+}
+document.addEventListener('click',function(e){
+  const panel=document.getElementById('panel-ajuste');
+  if(panel&&panel.classList.contains('open')&&!panel.contains(e.target)&&!e.target.classList.contains('btn-ajuste')){
+    panel.classList.remove('open');
+  }
+});
+
+
+// NAVEGACIÓN
+function go(id){
+  document.querySelectorAll('.screen').forEach(s=>{s.classList.remove('active');s.style.opacity='0';});
+  const el=document.getElementById(id);
+  if(!el)return;
+  el.classList.add('active');
+  setTimeout(()=>{el.style.opacity='1';},50);
+  window.scrollTo(0,0);
+}
+
+const PELIGROS={
+  1:{n:"Materiales sin asegurar en plataforma elevada",
+     why:"Los bidones azules y cajas almacenados en la plataforma del reactor Rafaela 2.0 sin sujeción adecuada pueden caer desde altura considerable sobre personas que trabajen o circulen por debajo.",
+     prev:"Asegurar todos los materiales en altura con barandas, topes o correas. Verificar la carga máxima de la plataforma. (Res. 2400/79, Cap. XIV)"},
+  2:{n:"Desorden en área del Laboratorio de Bioinsumos",
+     why:"La mesa del laboratorio presenta materiales fuera de lugar y falta de organización. Esto dificulta el trabajo seguro y puede generar contaminación cruzada entre muestras.",
+     prev:"Aplicar ORDENAR: cada elemento en su lugar designado. Mantener superficies de trabajo despejadas y limpias. (Resolución 773 de 2021 — SGH)"},
+  3:{n:"Recipiente sin etiqueta SGH y derrame en el piso",
+     why:"El bidón blanco no tiene rotulación del Sistema Globalmente Armonizado (SGH) y hay un derrame de líquido en el suelo sin señalizar ni limpiar.",
+     prev:"Rotular todos los recipientes según el SGH. Señalizar derrames de inmediato con cono de seguridad y limpiar. (Resolución 773 de 2021, Res. 2400/79)"},
+  4:{n:"Caja con materiales en zona de tránsito",
+     why:"La caja de cartón abierta con materiales está ubicada en el pasillo de circulación de la planta, bloqueando el paso y la ruta de evacuación del área.",
+     prev:"Mantener los pasillos siempre libres. Almacenar únicamente en zonas delimitadas para ello. (Res. 2400/79, Art. 11)"},
+  5:{n:"Manguera eléctrica en el suelo del pasillo",
+     why:"La manguera está tendida a través del piso del área de circulación sin canalizar ni fijar, generando riesgo de tropezón y posible descarga eléctrica.",
+     prev:"Canalizar con canaleta de piso certificada. No atravesar pasillos de circulación sin protección. (Res. 2400/79, Cap. XVII)"},
+  6:{n:"Almacenamiento inadecuado de bidones de sustancias",
+     why:"Los bidones de sustancias están almacenados sin señalización de peligro adecuada y cerca de la maquinaria de pirólisis con sus fuentes de calor.",
+     prev:"Almacenar con etiquetado SGH completo, en zonas designadas, separadas de fuentes de calor. (Res. 2400/79; Resolución 773/2021)"},
+  7:{n:"Sacos de biomasa (PKS) apilados inestablemente",
+     why:"Los sacos de Cáscara de Semilla de Palma (PKS) están apilados de manera inestable sobre estibas, con riesgo de derrumbe. Los sacos superiores están mal equilibrados.",
+     prev:"Apilar máximo 4 capas según instrucciones del proveedor. Verificar estabilidad. Demarcar la zona de almacenamiento. (Res. 2400/79, Art. 611)"},
+  8:{n:"Carretilla con residuos de biomasa derramados",
+     why:"La carretilla naranja tiene biomasa (cáscaras) derramada sobre el piso del área de trabajo. Los residuos sueltos en el suelo generan riesgo de tropezón y deslizamiento.",
+     prev:"Contener residuos de biomasa en recipientes cerrados. Limpiar inmediatamente los derrames. (Res. 2400/79, Art. 11)"}
+};
+
+const S5_DATA=[
+  {s:"S1",name:"1. CLASIFICAR",color:"#D64045",img:`<svg viewBox="0 0 360 180" xmlns="http://www.w3.org/2000/svg" width="100%" style="display:block;"><defs><linearGradient id="g1a" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#1E2630"/><stop offset="100%" stop-color="#161C26"/></linearGradient></defs><rect width="360" height="180" fill="url(#g1a)"/><rect x="10" y="30" width="155" height="130" fill="#20282E" rx="4"/><rect x="12" y="32" width="151" height="8" fill="#28333E"/><text x="87" y="43" text-anchor="middle" font-size="8" fill="rgba(255,255,255,.4)" font-family="Arial" font-weight="bold">ANTES</text><rect x="15" y="50" width="30" height="20" fill="#8B6914" rx="1"/><rect x="50" y="45" width="20" height="30" fill="#6B3A1A" rx="1" transform="rotate(8 60 60)"/><rect x="80" y="52" width="40" height="15" fill="#4A3A8A" rx="1"/><rect x="20" y="78" width="25" height="35" fill="#C2460E" rx="1"/><rect x="50" y="80" width="35" height="25" fill="#2A5A8A" rx="1" transform="rotate(-5 67 92)"/><rect x="118" y="78" width="30" height="20" fill="#3A6A2A" rx="1"/><rect x="15" y="50" width="30" height="20" fill="rgba(239,68,68,.2)" rx="1" stroke="#EF4444" stroke-width="1.5"/><text x="30" y="63" text-anchor="middle" font-size="10" fill="#EF4444" font-weight="bold" font-family="Arial">&#x2715;</text><rect x="20" y="78" width="25" height="35" fill="rgba(239,68,68,.2)" rx="1" stroke="#EF4444" stroke-width="1.5"/><text x="32" y="98" text-anchor="middle" font-size="10" fill="#EF4444" font-weight="bold" font-family="Arial">&#x2715;</text><rect x="50" y="45" width="20" height="30" fill="rgba(239,68,68,.2)" rx="1" stroke="#EF4444" stroke-width="1.5"/><text x="60" y="62" text-anchor="middle" font-size="10" fill="#EF4444" font-weight="bold" font-family="Arial">&#x2715;</text><text x="184" y="95" text-anchor="middle" font-size="22" fill="rgba(45,106,79,.8)">&#x2192;</text><rect x="195" y="30" width="155" height="130" fill="#20282E" rx="4"/><rect x="197" y="32" width="151" height="8" fill="#28333E"/><text x="272" y="43" text-anchor="middle" font-size="8" fill="rgba(255,255,255,.4)" font-family="Arial" font-weight="bold">DESPU&#xC9;S</text><rect x="200" y="50" width="30" height="20" fill="#4A3A8A" rx="1"/><rect x="235" y="50" width="35" height="20" fill="#2A5A8A" rx="1"/><rect x="275" y="50" width="30" height="20" fill="#3A6A2A" rx="1"/><rect x="315" y="50" width="25" height="20" fill="#8A6A20" rx="1"/><rect x="200" y="80" width="30" height="30" fill="#8B4A14" rx="1"/><rect x="240" y="78" width="40" height="32" fill="#6B3A1A" rx="1"/><rect x="200" y="50" width="30" height="20" fill="rgba(45,106,79,.2)" rx="1" stroke="#2D6A4F" stroke-width="1.5"/><text x="215" y="63" text-anchor="middle" font-size="10" fill="#2D9E5A" font-weight="bold" font-family="Arial">&#x2713;</text><rect x="235" y="50" width="35" height="20" fill="rgba(45,106,79,.2)" rx="1" stroke="#2D6A4F" stroke-width="1.5"/><text x="252" y="63" text-anchor="middle" font-size="10" fill="#2D9E5A" font-weight="bold" font-family="Arial">&#x2713;</text></svg>`  ,
+   sub:"<strong>Separa lo que necesitas de lo que no necesitas.</strong> Elimina o reubica todo elemento que no tenga uso en tu área de trabajo.",
+   example:"<strong>En Sirius:</strong> En la planta de pirólisis, clasifica biomasa útil de residuos. En el laboratorio de bioinsumos, retira reactivos vencidos o innecesarios. En bodega, elimina envases vacíos acumulados.",
+   reto:"¿Qué harías con un recipiente vacío de reactivo que lleva 3 meses en la mesada del laboratorio?",
+   opts:["Dejarlo, por si acaso se necesita más adelante","Rotularlo como vacío y llevarlo al punto de disposición de residuos"],
+   ok:1,fb_ok:"Exacto. Clasificar: si no tiene uso actual, no debe ocupar el área de trabajo. Los recipientes vacíos de reactivos son residuos peligrosos y deben gestionarse correctamente.",fb_ko:"Incorrecto. 'Por si acaso' es el enemigo del orden seguro. Los recipientes vacíos de reactivos son residuos peligrosos y deben gestionarse correctamente."},
+  {s:"S2",name:"2. ORDENAR",color:"#B8860B",img:`<svg viewBox="0 0 360 180" xmlns="http://www.w3.org/2000/svg" width="100%" style="display:block;"><defs><linearGradient id="g2a" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#1A2228"/><stop offset="100%" stop-color="#141A20"/></linearGradient></defs><rect width="360" height="180" fill="url(#g2a)"/><rect x="20" y="10" width="320" height="160" fill="#28303A" rx="4"/><g fill="rgba(255,255,255,.07)"><circle cx="40" cy="30" r="2"/><circle cx="60" cy="30" r="2"/><circle cx="80" cy="30" r="2"/><circle cx="100" cy="30" r="2"/><circle cx="120" cy="30" r="2"/><circle cx="140" cy="30" r="2"/><circle cx="160" cy="30" r="2"/><circle cx="180" cy="30" r="2"/><circle cx="200" cy="30" r="2"/><circle cx="220" cy="30" r="2"/><circle cx="240" cy="30" r="2"/><circle cx="260" cy="30" r="2"/><circle cx="280" cy="30" r="2"/><circle cx="300" cy="30" r="2"/><circle cx="320" cy="30" r="2"/><circle cx="40" cy="60" r="2"/><circle cx="60" cy="60" r="2"/><circle cx="80" cy="60" r="2"/><circle cx="100" cy="60" r="2"/><circle cx="120" cy="60" r="2"/><circle cx="140" cy="60" r="2"/><circle cx="160" cy="60" r="2"/><circle cx="180" cy="60" r="2"/><circle cx="200" cy="60" r="2"/><circle cx="220" cy="60" r="2"/><circle cx="240" cy="60" r="2"/><circle cx="260" cy="60" r="2"/><circle cx="280" cy="60" r="2"/><circle cx="300" cy="60" r="2"/><circle cx="320" cy="60" r="2"/><circle cx="40" cy="90" r="2"/><circle cx="60" cy="90" r="2"/><circle cx="80" cy="90" r="2"/><circle cx="100" cy="90" r="2"/><circle cx="120" cy="90" r="2"/><circle cx="140" cy="90" r="2"/><circle cx="160" cy="90" r="2"/><circle cx="180" cy="90" r="2"/><circle cx="200" cy="90" r="2"/><circle cx="220" cy="90" r="2"/><circle cx="240" cy="90" r="2"/><circle cx="260" cy="90" r="2"/><circle cx="280" cy="90" r="2"/><circle cx="300" cy="90" r="2"/><circle cx="320" cy="90" r="2"/><circle cx="40" cy="120" r="2"/><circle cx="60" cy="120" r="2"/><circle cx="80" cy="120" r="2"/><circle cx="100" cy="120" r="2"/><circle cx="120" cy="120" r="2"/><circle cx="140" cy="120" r="2"/><circle cx="160" cy="120" r="2"/><circle cx="180" cy="120" r="2"/><circle cx="200" cy="120" r="2"/><circle cx="220" cy="120" r="2"/><circle cx="240" cy="120" r="2"/><circle cx="260" cy="120" r="2"/><circle cx="280" cy="120" r="2"/><circle cx="300" cy="120" r="2"/><circle cx="320" cy="120" r="2"/><circle cx="40" cy="150" r="2"/><circle cx="60" cy="150" r="2"/><circle cx="80" cy="150" r="2"/><circle cx="100" cy="150" r="2"/><circle cx="120" cy="150" r="2"/><circle cx="140" cy="150" r="2"/><circle cx="160" cy="150" r="2"/><circle cx="180" cy="150" r="2"/><circle cx="200" cy="150" r="2"/><circle cx="220" cy="150" r="2"/><circle cx="240" cy="150" r="2"/><circle cx="260" cy="150" r="2"/><circle cx="280" cy="150" r="2"/><circle cx="300" cy="150" r="2"/><circle cx="320" cy="150" r="2"/></g><rect x="38" y="25" width="22" height="45" fill="rgba(45,106,79,.12)" stroke="rgba(45,106,79,.4)" stroke-width="1" rx="2" stroke-dasharray="4,2"/><rect x="68" y="25" width="22" height="45" fill="rgba(45,106,79,.12)" stroke="rgba(45,106,79,.4)" stroke-width="1" rx="2" stroke-dasharray="4,2"/><rect x="98" y="25" width="22" height="45" fill="rgba(45,106,79,.12)" stroke="rgba(45,106,79,.4)" stroke-width="1" rx="2" stroke-dasharray="4,2"/><rect x="40" y="28" width="8" height="30" fill="#888" rx="2"/><circle cx="44" cy="30" r="6" fill="none" stroke="#888" stroke-width="3"/><text x="49" y="72" text-anchor="middle" font-size="5" fill="rgba(45,106,79,.8)" font-family="Arial">LLAVE</text><rect x="72" y="27" width="4" height="35" fill="#A0A0A0" rx="2"/><rect x="68" y="58" width="12" height="10" fill="#D0C040" rx="1"/><text x="79" y="72" text-anchor="middle" font-size="5" fill="rgba(45,106,79,.8)" font-family="Arial">DEST.</text><rect x="102" y="40" width="4" height="28" fill="#B0A060" rx="1"/><rect x="96" y="27" width="16" height="14" fill="#808080" rx="2"/><text x="109" y="72" text-anchor="middle" font-size="5" fill="rgba(45,106,79,.8)" font-family="Arial">MARTILLO</text><rect x="30" y="80" width="300" height="1" fill="rgba(45,106,79,.3)"/><rect x="30" y="85" width="60" height="45" fill="rgba(45,106,79,.1)" stroke="rgba(45,106,79,.25)" stroke-width="1" rx="2"/><rect x="32" y="87" width="56" height="8" fill="rgba(45,106,79,.3)" rx="1"/><text x="60" y="94" text-anchor="middle" font-size="6" fill="rgba(45,106,79,.9)" font-family="Arial" font-weight="bold">ZONA A</text><rect x="100" y="85" width="60" height="45" fill="rgba(231,111,0,.1)" stroke="rgba(231,111,0,.25)" stroke-width="1" rx="2"/><rect x="102" y="87" width="56" height="8" fill="rgba(231,111,0,.3)" rx="1"/><text x="130" y="94" text-anchor="middle" font-size="6" fill="rgba(231,111,0,.9)" font-family="Arial" font-weight="bold">ZONA B</text></svg>`  ,
+   sub:"<strong>Un lugar para cada cosa, cada cosa en su lugar.</strong> El orden debe ser visible para todos, no depender de la memoria de una sola persona.",
+   example:"<strong>En Sirius:</strong> Reactivos en estante rotulado por tipo. Herramientas colgadas en su posición marcada. Bidones de PKS en zona demarcada. Rutas de evacuación siempre despejadas y señalizadas.",
+   reto:"¿Dónde debe estar una manguera de proceso cuando no se está usando?",
+   opts:["En el suelo del pasillo, lista para usar rápido","Enrollada y en su soporte designado, fuera del área de tránsito"],
+   ok:1,fb_ok:"Exacto. Ordenar: las mangueras deben tener un lugar asignado fuera del área de circulación para evitar tropezones y deterioro.",fb_ko:"Incorrecto. Las mangueras en el suelo son un riesgo de caída inmediato. Siempre en su soporte, fuera del pasillo."},
+  {s:"S3",name:"3. LIMPIAR",color:"#2D6A4F",img:`<svg viewBox="0 0 360 180" xmlns="http://www.w3.org/2000/svg" width="100%" style="display:block;"><defs><linearGradient id="g3a" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#1C2430"/><stop offset="100%" stop-color="#141C26"/></linearGradient><radialGradient id="g3b" cx="40%" cy="50%"><stop offset="0%" stop-color="rgba(255,255,255,.08)"/><stop offset="100%" stop-color="rgba(255,255,255,0)"/></radialGradient></defs><rect width="360" height="180" fill="url(#g3a)"/><rect x="10" y="10" width="160" height="160" fill="#2A2520" rx="4"/><rect x="12" y="12" width="156" height="10" fill="#30281E"/><text x="90" y="22" text-anchor="middle" font-size="7" fill="rgba(255,255,255,.35)" font-family="Arial" font-weight="bold">ANTES</text><ellipse cx="60" cy="90" rx="30" ry="15" fill="rgba(100,75,15,.5)"/><ellipse cx="120" cy="120" rx="20" ry="10" fill="rgba(80,60,10,.4)"/><ellipse cx="40" cy="130" rx="15" ry="8" fill="rgba(60,45,8,.5)"/><text x="183" y="96" text-anchor="middle" font-size="20" fill="rgba(45,106,79,.7)">&#x2192;</text><rect x="195" y="10" width="155" height="160" fill="#2A3540" rx="4"/><rect x="197" y="12" width="151" height="10" fill="#32404E"/><text x="272" y="22" text-anchor="middle" font-size="7" fill="rgba(255,255,255,.35)" font-family="Arial" font-weight="bold">DESPU&#xC9;S</text><rect x="195" y="20" width="155" height="150" fill="url(#g3b)" rx="3"/><rect x="250" y="50" width="6" height="80" fill="#C8A060" rx="2"/><rect x="232" y="125" width="42" height="12" fill="#E8E0C8" rx="4"/><rect x="234" y="127" width="38" height="8" fill="#D8D0B8" rx="3"/><ellipse cx="253" cy="138" rx="22" ry="4" fill="rgba(100,180,220,.12)"/><ellipse cx="253" cy="52" rx="8" ry="6" fill="#8A6040"/><rect x="300" y="130" width="30" height="22" fill="#3A5050" rx="2"/><rect x="302" y="128" width="26" height="4" fill="#4A6060" rx="1"/><rect x="302" y="132" width="26" height="6" fill="rgba(100,180,200,.3)" rx="1"/></svg>`  ,
+   sub:"<strong>La limpieza es una forma de inspección.</strong> Cuando limpias tu área detectas fugas, derrames y deterioro antes de que causen accidentes.",
+   example:"<strong>En Sirius:</strong> En pirólisis, limpiar al detectar derrames de biomasa, no al finalizar el turno. En el laboratorio, descontaminar superficies después de cada procedimiento. En bodega, revisar pisos y juntas.",
+   reto:"Encuentras un derrame de líquido en el suelo del área de pirólisis. ¿Qué haces primero?",
+   opts:["Señalizar con cono y limpiar de inmediato, o reportar si no tienes el EPP necesario","Esperar el turno de limpieza programado para no interrumpir el trabajo"],
+   ok:0,fb_ok:"Perfecto. La señalización inmediata previene accidentes mientras se gestiona la limpieza. Limpiar es acción inmediata, no programada.",fb_ko:"Incorrecto. Un derrame sin señalizar puede causar una caída en segundos. No esperes: señaliza y limpia de inmediato o reporta."},
+  {s:"S4",name:"4. SEÑALIZAR",color:"#1E6090",img:`<svg viewBox="0 0 360 180" xmlns="http://www.w3.org/2000/svg" width="100%" style="display:block;"><defs><linearGradient id="g4a" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#1C2028"/><stop offset="100%" stop-color="#141820"/></linearGradient></defs><rect width="360" height="180" fill="url(#g4a)"/><rect x="10" y="120" width="340" height="52" fill="#202830" rx="2"/><line x1="10" y1="120" x2="350" y2="120" stroke="rgba(251,191,36,.6)" stroke-width="2.5"/><rect x="10" y="120" width="80" height="52" fill="rgba(239,68,68,.1)" stroke="rgba(239,68,68,.4)" stroke-width="1.5"/><text x="50" y="150" text-anchor="middle" font-size="7" fill="rgba(239,68,68,.8)" font-family="Arial" font-weight="bold">ZONA</text><text x="50" y="161" text-anchor="middle" font-size="7" fill="rgba(239,68,68,.8)" font-family="Arial" font-weight="bold">PELIGROSA</text><rect x="92" y="120" width="80" height="52" fill="rgba(251,191,36,.08)" stroke="rgba(251,191,36,.4)" stroke-width="1.5"/><text x="132" y="150" text-anchor="middle" font-size="7" fill="rgba(251,191,36,.8)" font-family="Arial" font-weight="bold">TR&#xC1;NSITO</text><text x="132" y="161" text-anchor="middle" font-size="7" fill="rgba(251,191,36,.8)" font-family="Arial" font-weight="bold">PEATONAL</text><rect x="174" y="120" width="80" height="52" fill="rgba(45,106,79,.1)" stroke="rgba(45,106,79,.4)" stroke-width="1.5"/><text x="214" y="150" text-anchor="middle" font-size="7" fill="rgba(45,106,79,.8)" font-family="Arial" font-weight="bold">ZONA</text><text x="214" y="161" text-anchor="middle" font-size="7" fill="rgba(45,106,79,.8)" font-family="Arial" font-weight="bold">SEGURA</text><rect x="256" y="120" width="80" height="52" fill="rgba(59,130,246,.08)" stroke="rgba(59,130,246,.4)" stroke-width="1.5"/><text x="296" y="150" text-anchor="middle" font-size="7" fill="rgba(59,130,246,.8)" font-family="Arial" font-weight="bold">ALMACEN.</text><rect x="20" y="15" width="50" height="50" fill="#1A6E2A" rx="4"/><text x="45" y="40" text-anchor="middle" font-size="10" fill="white" font-family="Arial">EXIT</text><text x="45" y="52" text-anchor="middle" font-size="7" fill="rgba(255,255,255,.8)" font-family="Arial">SALIDA</text><rect x="80" y="20" width="50" height="45" fill="#8B1A1A" rx="4"/><text x="105" y="43" text-anchor="middle" font-size="9" fill="white" font-family="Arial">ALTO</text><text x="105" y="55" text-anchor="middle" font-size="6" fill="rgba(255,255,255,.8)" font-family="Arial">PELIGRO</text><rect x="140" y="15" width="50" height="50" fill="#1E4A8A" rx="4"/><text x="165" y="38" text-anchor="middle" font-size="8" fill="white" font-family="Arial">USE</text><text x="165" y="48" text-anchor="middle" font-size="8" fill="white" font-family="Arial">EPP</text><rect x="200" y="20" width="50" height="45" fill="#E76F00" rx="4"/><text x="225" y="43" text-anchor="middle" font-size="8" fill="white" font-family="Arial">ATENCI&#xD3;N</text></svg>`  ,
+   sub:"<strong>Establece señales, marcas y normas visuales</strong> para que todos sepan cómo debe verse el área cuando está en orden. Sin estándares, el orden dura poco.",
+   example:"<strong>En Sirius:</strong> Demarcar rutas de evacuación con cinta amarilla. Rotular zonas de almacenamiento de PKS. Señalizar área del Reactor Rafaela 2.0. Publicar el checklist 5S en el área.",
+   reto:"¿Para qué sirve la demarcación amarilla en el suelo de la planta?",
+   opts:["Es decorativa, no tiene función de seguridad real","Delimita zonas de tránsito, almacenamiento y peligro, orientando a todos en el área"],
+   ok:1,fb_ok:"Exacto. La demarcación de piso es una medida preventiva que organiza el espacio y reduce el riesgo de accidentes. Es obligatoria (NTC 1461).",fb_ko:"Incorrecto. Las marcas de piso definen zonas de tránsito, almacenamiento y peligro. Son obligatorias según la NTC 1461."},
+  {s:"S5",name:"5. MANTENER EL HÁBITO",color:"#2D6A4F",img:`<svg viewBox="0 0 360 180" xmlns="http://www.w3.org/2000/svg" width="100%" style="display:block;"><defs><linearGradient id="g5a" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#1A2030"/><stop offset="100%" stop-color="#121820"/></linearGradient></defs><rect width="360" height="180" fill="url(#g5a)"/><rect x="20" y="10" width="200" height="162" fill="#1E2834" rx="6"/><rect x="22" y="12" width="196" height="14" fill="#2D6A4F" rx="4"/><text x="120" y="23" text-anchor="middle" font-size="8" fill="white" font-family="Arial" font-weight="bold">CHECKLIST 5S DIARIO</text><g font-family="Arial" font-size="6.5"><rect x="28" y="34" width="184" height="20" fill="rgba(45,106,79,.12)" rx="3"/><text x="34" y="47" fill="rgba(255,255,255,.8)">1. CLASIFICAR &#x2014; Sin elementos innecesarios</text><rect x="197" y="37" width="13" height="13" fill="rgba(45,106,79,.5)" rx="2"/><text x="203" y="48" text-anchor="middle" font-size="9" fill="#22C55E" font-weight="bold">&#x2713;</text><rect x="28" y="58" width="184" height="20" fill="rgba(45,106,79,.12)" rx="3"/><text x="34" y="71" fill="rgba(255,255,255,.8)">2. ORDENAR &#x2014; Materiales en su lugar</text><rect x="197" y="61" width="13" height="13" fill="rgba(45,106,79,.5)" rx="2"/><text x="203" y="72" text-anchor="middle" font-size="9" fill="#22C55E" font-weight="bold">&#x2713;</text><rect x="28" y="82" width="184" height="20" fill="rgba(45,106,79,.12)" rx="3"/><text x="34" y="95" fill="rgba(255,255,255,.8)">3. LIMPIAR &#x2014; &#xC1;rea limpia al iniciar y cerrar turno</text><rect x="197" y="85" width="13" height="13" fill="rgba(45,106,79,.5)" rx="2"/><text x="203" y="96" text-anchor="middle" font-size="9" fill="#22C55E" font-weight="bold">&#x2713;</text><rect x="28" y="106" width="184" height="20" fill="rgba(45,106,79,.12)" rx="3"/><text x="34" y="119" fill="rgba(255,255,255,.8)">4. SE&#xD1;ALIZAR &#x2014; Se&#xF1;ales visibles y en buen estado</text><rect x="197" y="109" width="13" height="13" fill="rgba(45,106,79,.5)" rx="2"/><text x="203" y="120" text-anchor="middle" font-size="9" fill="#22C55E" font-weight="bold">&#x2713;</text><rect x="28" y="130" width="184" height="20" fill="rgba(45,106,79,.12)" rx="3"/><text x="34" y="143" fill="rgba(255,255,255,.8)">5. MANTENER &#x2014; H&#xE1;bito diario sin supervisi&#xF3;n</text><rect x="197" y="133" width="13" height="13" fill="rgba(45,106,79,.5)" rx="2"/><text x="203" y="144" text-anchor="middle" font-size="9" fill="#22C55E" font-weight="bold">&#x2713;</text></g><rect x="232" y="10" width="118" height="162" fill="#1E2834" rx="6"/><rect x="234" y="12" width="114" height="14" fill="#2D3A50" rx="4"/><text x="291" y="23" text-anchor="middle" font-size="8" fill="rgba(255,255,255,.7)" font-family="Arial" font-weight="bold">RACHA 5S</text><text x="291" y="80" text-anchor="middle" font-size="40" fill="#22C55E" font-family="Arial" font-weight="900">30</text><text x="291" y="96" text-anchor="middle" font-size="9" fill="rgba(255,255,255,.5)" font-family="Arial">d&#xED;as consecutivos</text><text x="258" y="140" font-size="16" fill="#FBBF24">&#x2605;</text><text x="275" y="140" font-size="16" fill="#FBBF24">&#x2605;</text><text x="292" y="140" font-size="16" fill="#FBBF24">&#x2605;</text><text x="309" y="140" font-size="16" fill="rgba(255,255,255,.2)">&#x2605;</text><text x="326" y="140" font-size="16" fill="rgba(255,255,255,.2)">&#x2605;</text></svg>`  ,
+   sub:"<strong>Haz del orden y la limpieza un hábito propio y diario,</strong> sin que nadie te lo recuerde. Esta práctica convierte las 4 anteriores en parte de tu cultura de trabajo.",
+   example:"<strong>En Sirius:</strong> Al finalizar tu turno, deja tu área igual o mejor de como la encontraste. Registra el checklist 5S. Reporta condiciones inseguras sin esperar que nadie te lo pida.<br><br><strong>¿Cómo sabes si ya tienes el hábito?</strong> Cuando ordenas y limpias tu área sin pensar en si alguien te está mirando, ya eres un Guardián del Orden de Sirius.",
+   reto:"¿Qué significa MANTENER EL HÁBITO en tu trabajo diario en Sirius?",
+   opts:["Hacer el aseo y orden solo cuando el supervisor o una visita lo exige","Mantener el orden y la limpieza como rutina propia diaria, sin necesitar que nadie lo recuerde"],
+   ok:1,fb_ok:"Exactamente. Esta práctica es cuando el orden surge de tu propia disciplina como colaborador de Sirius. Es la diferencia entre cumplir y comprometerse con la seguridad.",fb_ko:"Incorrecto. Esta práctica significa que el orden surge de tu disciplina personal, no de la supervisión externa."}
+];
+
+const QZ=[
+  {q:"En la planta Sirius encuentras una caja de materiales bloqueando la puerta de salida de emergencia. ¿Qué debes hacer?",
+   opts:["Dejarla, es temporal y no hay emergencias ahora","Retirarla de inmediato y reportar la situación al área de SST","Moverla al borde del pasillo para que no moleste","Solo actuar si se presenta una emergencia real"],
+   ok:1,exp:"Las rutas de evacuación deben estar siempre despejadas, sin excepción. Bloquearlas es una infracción a la Resolución 2400 de 1979 y al Decreto 1072 de 2015. Retira el obstáculo de inmediato y repórtalo."},
+  {q:"¿Cuál es el primer paso de las 5 prácticas de orden en Sirius?",
+   opts:["Limpiar el área completamente","Poner señales en todas las zonas","Clasificar: separar lo necesario de lo que no tiene uso en el área","Establecer horarios de aseo por turnos"],
+   ok:2,exp:"CLASIFICAR es la primera práctica: separar los elementos que tienen uso activo de los que no. Eliminar lo innecesario es el punto de partida para un área de trabajo ordenada y segura en Sirius."},
+  {q:"Encuentras frascos de reactivos sin etiqueta en el Laboratorio de Bioinsumos de Sirius. ¿Cuál es el riesgo principal?",
+   opts:["Solo es un problema de presentación visual","No saber qué contienen puede causar exposición química, intoxicación o reacciones peligrosas","El riesgo es mínimo si los frascos están cerrados","Solo es riesgoso si hay derrame"],
+   ok:1,exp:"Los recipientes sin rotulación SGH impiden conocer las propiedades del contenido y sus peligros. Pueden causar exposición química, intoxicación o reacciones peligrosas al manipularse incorrectamente. (Resolución 773 de 2021)"},
+  {q:"Al finalizar tu turno en pirólisis, encuentras una manguera de proceso tendida en el pasillo. ¿Qué debes hacer?",
+   opts:["Dejarla para el siguiente turno, ellos la usarán","Moverla al borde de la pared","Enrollarla y guardarla en su soporte designado, fuera de la zona de tránsito","Reportarla solo si alguien ya tropezó con ella"],
+   ok:2,exp:"Las mangueras en pasillos son un riesgo de caída inmediato para el siguiente turno. La práctica ORDENAR exige que cada elemento regrese a su lugar designado al terminar su uso. Esto protege a todos los colaboradores."},
+  {q:"¿Cuál de estas acciones corresponde a la práctica de SEÑALIZAR en Sirius?",
+   opts:["Desechar todo lo que no se usa diariamente","Limpiar el área al inicio y fin de turno","Marcar zonas en el piso, rotular estantes y mantener señales de seguridad visibles","Hacer una inspección mensual del área de trabajo"],
+   ok:2,exp:"SEÑALIZAR consiste en establecer estándares visuales: demarcación de piso, rotulación de zonas y materiales, señales de seguridad visibles. Sin estándares visuales, el orden de las primeras prácticas dura muy poco."},
+  {q:"¿Qué significa 'MANTENER EL HÁBITO' como quinta práctica de orden en Sirius?",
+   opts:["Hacer el aseo solo cuando el supervisor o una visita lo exige","Mantener el orden y la limpieza como rutina diaria propia, sin necesitar que nadie lo recuerde","Revisar el área únicamente durante auditorías del SG-SST","Delegar la limpieza siempre al personal de servicios generales"],
+   ok:1,exp:"MANTENER EL HÁBITO es la práctica más importante porque hace sostenibles las cuatro anteriores. Significa que el orden surge de tu propia disciplina como colaborador de Sirius. Es la diferencia entre cumplir con una tarea y comprometerse con la seguridad."},
+  {q:"Un compañero derrama aceite cerca del reactor Rafaela 2.0 y lo cubre con cartón para seguir trabajando. ¿Qué debería haber hecho?",
+   opts:["Lo mismo: es una solución rápida y práctica","Señalizar de inmediato con cono de seguridad, limpiar con EPP adecuado y reportar al SST","Esperar a que el turno de aseo lo limpie al finalizar","Solo reportarlo al final del turno"],
+   ok:1,exp:"Cubrir un derrame con cartón no elimina el riesgo: alguien puede pisar el cartón y caerse igualmente. El protocolo correcto siempre es: señalizar el área, limpiar con el EPP adecuado y reportar al SST para su registro. (Res. 2400/79)"},
+  {q:"Al clasificar materiales en la bodega de almacenamiento de biochar y producto terminado de Sirius, encuentras sacos rotos y materiales sin usar hace meses. ¿Qué debes hacer?",
+   opts:["Dejarlos, pueden ser útiles más adelante","Apilarlos en una esquina para ganar espacio central","Separar los sacos rotos para reparación o desecho y reportar materiales sin uso para su reclasificación","Moverlos solo si hay una auditoría próxima"],
+   ok:2,exp:"CLASIFICAR implica tomar decisiones: lo dañado va a reparación o desecho, y lo que nadie usa debe reportarse para reclasificación. Acumular materiales deteriorados o innecesarios reduce el espacio útil y crea riesgos de accidente en el área."}
+];
+
+let foundSet=new Set(),s5Cur=0,s5RetoAnswered=false,cQ=0,qScore=0;
+
+function foundP(id){
+  if(foundSet.has(id))return;
+  foundSet.add(id);
+  const ph=document.getElementById('ph'+id);
+  if(ph)ph.classList.add('found');
+  const btn=document.getElementById('p'+id);
+  if(btn){btn.disabled=true;btn.style.cursor='default';}
+  updateFound();
+  const p=PELIGROS[id];
+  const pd=document.getElementById('pel-desc');
+  pd.style.display='block';
+  pd.innerHTML='<div class="pel-name"><span class="pel-num-badge">'+id+'</span>'+p.n+'</div>'
+    +'<div class="pel-section pel-why"><div class="pel-section-title">⚠ ¿Por qué es peligroso?</div><div class="pel-text">'+p.why+'</div></div>'
+    +'<div class="pel-section pel-prev" style="margin-bottom:0;"><div class="pel-section-title">✔ Medida preventiva</div><div class="pel-text">'+p.prev+'</div></div>';
+  pd.scrollIntoView({behavior:'smooth',block:'nearest'});
+  document.getElementById('lock-notice').style.display='none';
+}
+
+function updateFound(){
+  const n=foundSet.size;
+  document.getElementById('found-count').textContent=n+' / 8';
+  document.getElementById('g-pbar').style.width=Math.round(58+n*3)+'%';
+  document.getElementById('found-tags').innerHTML=[...foundSet].map(id=>'<span class="found-tag">✓ '+PELIGROS[id].n+'</span>').join('');
+  document.getElementById('found-counter').textContent=n+' de 8 condiciones inseguras identificadas';
+  const hint=document.getElementById('found-hint');
+  if(n===8){hint.textContent='🏆 ¡Inspección completa! Encontraste los 8 peligros de la planta Sirius.';hint.style.color='var(--green3)';}
+  else if(n>=4){hint.textContent='Buen progreso. Quedan '+(8-n)+' peligros por identificar en la imagen.';}
+  else{hint.textContent='Toca los números rojos en la fotografía para identificar cada condición insegura.';}
+}
+
+function tryGameNext(){
+  const n=foundSet.size;
+  if(n<8){
+    document.getElementById('lock-count').textContent=8-n;
+    const lock=document.getElementById('lock-notice');
+    lock.style.display='block';
+    lock.scrollIntoView({behavior:'smooth',block:'nearest'});
+  }else{
+    go('s-quiz');initQuiz();
+  }
+}
+
+function render5S(){
+  const d=S5_DATA[s5Cur];
+  document.getElementById('s5-pbar').style.width=Math.round(30+(s5Cur/S5_DATA.length*25))+'%';
+  s5RetoAnswered=false;
+  document.getElementById('s5-content').innerHTML=
+    '<div style="margin-top:14px;">'
+    +'<div style="font-size:11px;font-weight:800;letter-spacing:2px;color:'+d.color+';text-transform:uppercase;margin-bottom:8px;">'+d.s+' de 5</div>'
+    +'<div class="s5-img">'+d.img+'</div>'
+    +'<div style="font-weight:800;font-size:19px;margin-bottom:6px;color:var(--warm);">'+d.name+'</div>'
+    +'<p style="font-size:14px;color:var(--dim);line-height:1.65;margin-bottom:12px;">'+d.sub+'</p>'
+    +'<div class="s5-example"><p>'+d.example+'</p></div>'
+    +'<div class="s5-microreto">'
+    +'<div class="s5-reto-q">&#129504; Reto rápido: '+d.reto+'</div>'
+    +'<div class="s5-opts">'+d.opts.map((o,i)=>'<button class="s5-opt" id="s5opt'+s5Cur+'_'+i+'" onclick="ansS5('+i+')">'+o+'</button>').join('')+'</div>'
+    +'<div class="s5-reto-fb" id="s5-fb-'+s5Cur+'"></div>'
+    +'</div></div>';
+  document.getElementById('s5-dots').innerHTML=S5_DATA.map((_,i)=>'<div class="dot '+(i<s5Cur?'done':i===s5Cur?'active':'')+'"></div>').join('');
+  document.getElementById('btn-5s-next').textContent=s5Cur<S5_DATA.length-1?'Siguiente S →':'Ir a identificar peligros →';
+}
+
+function ansS5(idx){
+  if(s5RetoAnswered)return;s5RetoAnswered=true;
+  const d=S5_DATA[s5Cur];const ok=idx===d.ok;
+  for(let i=0;i<d.opts.length;i++){const b=document.getElementById('s5opt'+s5Cur+'_'+i);if(b){b.disabled=true;if(i===d.ok)b.classList.add('s5-ok');else if(i===idx&&!ok)b.classList.add('s5-ko');}}
+  const fb=document.getElementById('s5-fb-'+s5Cur);
+  if(fb){fb.className='s5-reto-fb '+(ok?'ok':'ko');fb.style.display='block';fb.textContent=(ok?'✓ ':'✕ ')+(ok?d.fb_ok:d.fb_ko);}
+}
+
+function next5S(){s5Cur++;if(s5Cur>=S5_DATA.length){go('s-game');}else{render5S();window.scrollTo(0,0);}}
+
+function initQuiz(){cQ=0;qScore=0;renderQ();}
+
+function renderQ(){
+  const q=QZ[cQ];
+  document.getElementById('q-pbar').style.width=Math.round(80+((cQ+1)/QZ.length*20))+'%';
+  document.getElementById('q-cnt').textContent='P'+(cQ+1)+'/'+QZ.length;
+  document.getElementById('q-sc').textContent=qScore+' / '+cQ;
+  document.getElementById('q-txt').textContent=q.q;
+  const L=['A','B','C','D'];
+  document.getElementById('q-opts').innerHTML=q.opts.map((o,i)=>'<button class="q-opt" onclick="ansQ('+i+')"><span class="q-letter">'+L[i]+'</span><span class="q-text">'+o+'</span></button>').join('');
+  document.getElementById('q-fb').style.display='none';
+  document.getElementById('q-nxt').style.display='none';
+}
+
+function ansQ(idx){
+  const q=QZ[cQ];const ok=idx===q.ok;if(ok)qScore++;
+  document.querySelectorAll('.q-opt').forEach((b,i)=>{b.disabled=true;if(i===q.ok)b.classList.add('q-ok');else if(i===idx&&!ok)b.classList.add('q-ko');});
+  const fb=document.getElementById('q-fb');
+  fb.className='q-fb '+(ok?'q-fb-ok':'q-fb-ko');fb.style.display='block';
+  fb.textContent=(ok?'✓ Correcto. ':'✕ Incorrecto. ')+q.exp;
+  const nb=document.getElementById('q-nxt');nb.style.display='block';
+  nb.textContent=cQ<QZ.length-1?'Siguiente →':'Ver resultados →';
+}
+
+function nextQ(){cQ++;if(cQ>=QZ.length)showResult();else{renderQ();window.scrollTo(0,0);}}
+
+function showResult(){
+  go('s-res');
+  const pct=Math.round(qScore/QZ.length*100);
+  const stars=Math.ceil(pct/100*5);
+  document.getElementById('res-stars').innerHTML=Array.from({length:5},(_,i)=>'<span class="star '+(i<stars?'star-on':'star-off')+'">★</span>').join('');
+  let rank,rankClass,msg;
+  if(pct>=87){rank='GUARDIÁN EXPERTO';rankClass='rank-gold';msg='Demostraste un conocimiento sólido sobre los 8 riesgos locativos de la planta y la metodología 5S. '+foundSet.size+' de 8 peligros identificados en la inspección. ¡Sirius es más segura contigo!';}
+  else if(pct>=62){rank='GUARDIÁN DEL ORDEN';rankClass='rank-silver';msg='Buen trabajo. Tienes buenas bases sobre riesgo locativo y orden en el trabajo. Refuerza los temas del quiz donde tuviste dificultad y recuerda aplicar las 5 prácticas diariamente.';}
+  else{rank='EN ENTRENAMIENTO';rankClass='rank-bronze';msg='Te invitamos a revisar los contenidos sobre riesgo locativo y la metodología 5S. Puedes repetir la capacitación cuantas veces quieras. ¡Un área ordenada es una vida protegida!';}
+  document.getElementById('res-pct').textContent=pct+'%';
+  document.getElementById('res-rank').textContent=rank;
+  document.getElementById('res-rank').className='res-rank '+rankClass;
+  document.getElementById('res-det').textContent=qScore+' de '+QZ.length+' preguntas correctas · '+foundSet.size+'/8 peligros identificados';
+  document.getElementById('res-msg').textContent=msg;
+  let n=0;const counter=setInterval(()=>{n+=2;if(n>pct)n=pct;document.getElementById('res-pct').textContent=n+'%';if(n>=pct)clearInterval(counter);},20);
+}
+</script>
+</body>
+</html>

@@ -30,6 +30,7 @@
     "eventos:listar": "tsx scripts/listar-eventos-recientes.ts",
     "eventos:buscar": "tsx scripts/buscar-evento-fecha.ts",
     "evaluacion:habilitar": "tsx scripts/habilitar-evaluacion.ts",
+    "evaluacion:interactiva": "tsx scripts/habilitar-evaluacion-interactiva.ts",
     "vehiculos:diff": "tsx scripts/diff-vehiculos.ts",
     "vehiculos:corregir": "tsx scripts/corregir-vehiculos.ts"
   },

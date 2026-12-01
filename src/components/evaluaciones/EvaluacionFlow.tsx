@@ -13,7 +13,11 @@ import {
   BookOpen,
   SkipForward,
   PenTool,
+  Gamepad2,
 } from "lucide-react";
+import Image from "next/image";
+import EvaluacionInteractiva, { type ResultadoRegistrado } from "./EvaluacionInteractiva";
+import type { RespuestaInteractiva } from "@/lib/evaluaciones/interactivas";
 
 // ── Types ────────────────────────────────────────────────
 
@@ -28,6 +32,9 @@ interface PendienteEval {
   intentosRealizados: number;
   aprobada: boolean;
   disponible: boolean;
+  interactiva?: boolean;
+  portada?: string;   // solo interactivas
+  resumen?: string;   // solo interactivas
 }
 
 interface Pregunta {
@@ -51,6 +58,7 @@ interface PlantillaDetail {
   tiempoLimite: number;    // minutes, 0 = unlimited
   intentosPermitidos: number;
   mostrarRetro: boolean;
+  interactiva?: string | null; // ruta del HTML: la capacitación se presenta tal cual y se califica su quiz
 }
 
 interface ResultadoFinal {
@@ -93,7 +101,7 @@ export default function EvaluacionFlow({
   onFinished,
   allowSkip = true,
 }: EvaluacionFlowProps) {
-  type Screen = "loading" | "lista" | "tomando" | "resultado" | "vacio" | "error";
+  type Screen = "loading" | "lista" | "tomando" | "interactiva" | "resultado" | "vacio" | "error";
   const [screen, setScreen] = useState<Screen>("loading");
   const [errorMsg, setErrorMsg] = useState("");
   const [pendientes, setPendientes] = useState<PendienteEval[]>([]);
@@ -176,6 +184,12 @@ export default function EvaluacionFlow({
       setAnswers(new Map());
       setIntentoNumero(p.intentosRealizados + 1);
       startTimeRef.current = Date.now();
+      if (json.plantilla.interactiva) {
+        // La capacitación interactiva lleva su propio ritmo: sin temporizador.
+        setSecondsLeft(0);
+        setScreen("interactiva");
+        return;
+      }
       if (json.plantilla.tiempoLimite > 0) {
         setSecondsLeft(json.plantilla.tiempoLimite * 60);
       } else {
@@ -301,6 +315,68 @@ export default function EvaluacionFlow({
     }
   }, [plantilla, submitting, preguntas, answers, idEmpleadoCore, nombres, cedula, cargo, progCapId, intentoNumero, allowSkip, checkRemainingEvals]);
 
+  // ── Registrar el quiz de una capacitación interactiva ─
+  // Las preguntas del banco son copia del quiz del HTML: se emparejan por texto
+  // (y por posición si alguien editó el texto en Airtable). La calificación es
+  // la que vio la persona en el HTML, así el porcentaje registrado coincide.
+  const registrarInteractiva = async ({
+    respuestas: capturadas,
+    tiempoMin,
+    intento,
+  }: {
+    respuestas: RespuestaInteractiva[];
+    tiempoMin: number;
+    intento: number;
+  }): Promise<ResultadoRegistrado> => {
+    if (!plantilla || preguntas.length === 0) {
+      throw new Error("La evaluación no tiene preguntas configuradas. Avísale al responsable de SST.");
+    }
+    const porTexto = new Map(capturadas.map((c) => [normalizeString(c.texto), c]));
+    const respuestasPayload = preguntas.map((p, idx) => {
+      const c = porTexto.get(normalizeString(p.texto)) ?? capturadas.find((x) => x.orden === p.orden);
+      const esCorrecta = !!c?.esCorrecta;
+      return {
+        preguntaId: p.preguntaId,
+        ppId: p.ppId,
+        respuestaDada: c?.respuesta ?? "",
+        esCorrecta,
+        puntajeObtenido: esCorrecta ? p.puntajeAsignado : 0,
+        tiempoSeg: 0,
+        ordenPresentado: c?.orden ?? idx + 1,
+      };
+    });
+    const puntajeMaximo = preguntas.reduce((s, p) => s + p.puntajeAsignado, 0);
+
+    let json: { success?: boolean; message?: string; estado?: string; porcentaje?: number; puntajeMinimo?: number };
+    try {
+      const res = await fetch("/api/evaluaciones/responder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          plantillaId: plantilla.id,
+          idEmpleadoCore,
+          nombres,
+          cedula,
+          cargo,
+          progCapId,
+          respuestas: respuestasPayload,
+          puntajeMaximo,
+          tiempoEmpleadoMin: tiempoMin,
+          intentoNumero: intento,
+        }),
+      });
+      json = await res.json();
+    } catch {
+      throw new Error("Sin conexión: no se pudo registrar tu resultado. Revisa tu internet y reintenta.");
+    }
+    if (!json.success) throw new Error(json.message || "No se pudo registrar tu resultado.");
+    return {
+      estado: json.estado === "Aprobada" ? "Aprobada" : "No Aprobada",
+      porcentaje: Number(json.porcentaje) || 0,
+      puntajeMinimo: Number(json.puntajeMinimo) || plantilla.puntajeMinimo,
+    };
+  };
+
   // ── Evaluar correcta ─────────────────────────────────
   function evaluarCorrecta(p: Pregunta, respuestaDada: string): boolean {
     if (!respuestaDada) return false;
@@ -389,7 +465,9 @@ export default function EvaluacionFlow({
         </div>
         <p className="text-xs text-slate-500 mt-1 ml-7">Evaluación de <span className="font-semibold text-slate-700">{nombres}</span></p>
       </div>
-      {pendientes.map((p) => (
+      {pendientes.map((p) => p.interactiva ? (
+        <TarjetaInteractiva key={p.id} p={p} onIniciar={() => startEval(p)} />
+      ) : (
         <div
           key={p.id}
           className={`rounded-xl border p-4 ${
@@ -470,6 +548,25 @@ export default function EvaluacionFlow({
         </button>
       )}
     </div>
+  );
+
+  if (screen === "interactiva" && plantilla?.interactiva) return (
+    <>
+      <div className="flex flex-col items-center gap-3 py-8">
+        <Loader2 className="w-7 h-7 text-[#0154AC] animate-spin" />
+        <p className="text-sm text-slate-500">Capacitación interactiva en curso…</p>
+      </div>
+      <EvaluacionInteractiva
+        src={plantilla.interactiva}
+        titulo={plantilla.nombre}
+        nombres={nombres}
+        intentosPermitidos={plantilla.intentosPermitidos}
+        intentoInicial={intentoNumero}
+        registrar={registrarInteractiva}
+        onContinuar={() => (allowSkip ? loadPendientes() : checkRemainingEvals())}
+        onSalir={allowSkip ? loadPendientes : undefined}
+      />
+    </>
   );
 
   if (screen === "tomando" && plantilla && preguntas.length > 0) {
@@ -679,6 +776,63 @@ export default function EvaluacionFlow({
   }; // end renderScreen
 
   return renderScreen();
+}
+
+// ════════════════════════════════════════════════════════
+// Tarjeta de una capacitación interactiva en la lista
+// ════════════════════════════════════════════════════════
+
+function TarjetaInteractiva({ p, onIniciar }: { p: PendienteEval; onIniciar: () => void }) {
+  const puedeIniciar = p.disponible && !p.aprobada;
+  return (
+    <div
+      className={`rounded-2xl border overflow-hidden ${
+        p.aprobada
+          ? "border-green-200 bg-green-50"
+          : p.disponible
+          ? "border-slate-200 bg-white shadow-sm"
+          : "border-slate-200 bg-slate-50 opacity-60"
+      }`}
+    >
+      <div className="relative h-36 bg-slate-900">
+        {p.portada && (
+          <Image src={p.portada} alt="" fill sizes="(max-width: 640px) 100vw, 512px" className="object-cover" />
+        )}
+        <div className="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-slate-950/25 to-transparent" />
+        <span className="absolute top-3 left-3 flex items-center gap-1 rounded-full bg-white/90 px-2.5 py-1 text-[11px] font-semibold text-violet-700 backdrop-blur">
+          <Gamepad2 className="w-3.5 h-3.5" /> Capacitación interactiva
+        </span>
+        {p.aprobada && (
+          <span className="absolute top-3 right-3 flex items-center gap-1 rounded-full bg-green-500 px-2.5 py-1 text-[11px] font-semibold text-white">
+            <CheckCircle className="w-3.5 h-3.5" /> Aprobada
+          </span>
+        )}
+        <p className="absolute bottom-3 left-4 right-4 text-base font-bold leading-snug text-white drop-shadow">
+          {p.nombre}
+        </p>
+      </div>
+      <div className="p-4 space-y-3">
+        {p.resumen && <p className="text-xs text-slate-600 leading-relaxed">{p.resumen}</p>}
+        <div className="flex flex-wrap gap-2 text-xs text-slate-500">
+          <span className="bg-slate-100 px-2 py-0.5 rounded-full">Mín. {p.puntajeMinimo}%</span>
+          {p.intentosPermitidos > 1 && !p.aprobada && (
+            <span className="bg-slate-100 px-2 py-0.5 rounded-full">
+              Intento {p.intentosRealizados + 1}/{p.intentosPermitidos}
+            </span>
+          )}
+        </div>
+        {puedeIniciar && (
+          <button
+            onClick={onIniciar}
+            className="w-full py-3 rounded-xl bg-[#0154AC] text-white text-sm font-semibold hover:bg-[#0143A0] flex items-center justify-center gap-1.5 shadow-sm"
+          >
+            {p.intentosRealizados > 0 ? "Intentar de nuevo" : "Iniciar capacitación"}
+            <ChevronRight className="w-4 h-4" />
+          </button>
+        )}
+      </div>
+    </div>
+  );
 }
 
 // ════════════════════════════════════════════════════════

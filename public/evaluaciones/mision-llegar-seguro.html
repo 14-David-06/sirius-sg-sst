@@ -1,0 +1,664 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Misión: Llegar Seguro · Sirius SG-SST</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap">
+<style>
+*{box-sizing:border-box;margin:0;padding:0;}
+:root{--bg:#060B18;--surface:#0E1526;--surface2:#161E34;--warm:#F0F4FF;--muted:#7A8499;--dim:rgba(240,244,255,.55);--orange:#FF6B2C;--orange2:#FF8C52;--yellow:#FFD700;--green:#22C55E;--danger:#EF4444;--border:rgba(255,255,255,.07);--border2:rgba(255,255,255,.12);--radius:12px;}
+html,body{background:var(--bg);color:var(--warm);font-family:'Plus Jakarta Sans',system-ui,sans-serif;min-height:100vh;}
+.screen{display:none;min-height:100vh;flex-direction:column;opacity:0;transition:opacity .3s ease;}
+.screen.active{display:flex;opacity:1;}
+#s0{min-height:auto;}
+.hdr{background:rgba(6,11,24,.97);backdrop-filter:blur(16px);padding:12px 20px;display:flex;align-items:center;gap:12px;position:sticky;top:0;z-index:300;border-bottom:1px solid rgba(255,107,44,.18);}
+.hdr img{height:28px;object-fit:contain;}
+.hdr-t{font-size:12px;font-weight:600;color:var(--dim);flex:1;}
+.hdr-code{font-size:11px;color:var(--orange);font-weight:600;background:rgba(255,107,44,.15);padding:3px 8px;border-radius:5px;}
+.pbar-wrap{background:rgba(255,255,255,.05);height:3px;}
+.pbar-fill{height:100%;background:linear-gradient(90deg,var(--orange),var(--yellow));transition:width .5s ease;}
+.ca{flex:1;overflow-y:auto;padding-bottom:24px;}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:20px 18px;margin:12px 16px 0;}
+.card-dark{background:var(--bg);border-color:rgba(255,107,44,.15);}
+.eyebrow{font-size:11px;font-weight:700;letter-spacing:2px;color:var(--orange);text-transform:uppercase;margin-bottom:10px;}
+.title{font-weight:800;font-size:22px;color:var(--warm);margin-bottom:10px;line-height:1.2;}
+.subtitle{font-size:14px;color:var(--dim);line-height:1.65;}
+.nav-btn{display:block;width:calc(100% - 32px);margin:14px 16px 0;padding:16px 20px;border:none;border-radius:var(--radius);font-family:'Plus Jakarta Sans',sans-serif;font-weight:700;font-size:15px;cursor:pointer;transition:all .2s;}
+.btn-primary{background:linear-gradient(135deg,var(--orange),#D95520);color:#fff;}
+.btn-primary:hover{filter:brightness(1.08);transform:translateY(-1px);}
+.btn-ghost{background:transparent;border:1px solid var(--border2);color:var(--warm);}
+.hero-wrap{display:flex;flex-direction:column;}
+.hero-slider{position:relative;width:100%;height:290px;overflow:hidden;flex-shrink:0;}
+.slide{position:absolute;inset:0;opacity:0;transition:opacity 1s ease;overflow:hidden;}
+.slide.active{opacity:1;}
+.slide img{width:100%;height:100%;object-fit:cover;display:block;}
+.slide-overlay{position:absolute;inset:0;background:linear-gradient(to bottom,rgba(0,0,0,.35) 0%,rgba(6,11,24,0) 50%,rgba(6,11,24,.8) 100%);pointer-events:none;}
+.slider-dots{position:absolute;bottom:10px;left:0;right:0;display:flex;justify-content:center;gap:6px;z-index:5;}
+.sdot{width:6px;height:6px;border-radius:50%;background:rgba(255,255,255,.4);border:none;cursor:pointer;padding:0;transition:all .3s;}
+.sdot.active{background:#fff;width:18px;border-radius:3px;}
+.slide-label{position:absolute;bottom:28px;left:14px;font-size:10px;color:rgba(255,255,255,.65);letter-spacing:.5px;font-weight:600;z-index:4;}
+.btn-ajuste{position:absolute;top:10px;right:10px;z-index:20;background:rgba(0,0,0,.55);backdrop-filter:blur(6px);border:1px solid rgba(255,255,255,.25);color:#fff;border-radius:7px;padding:5px 11px;font-size:11px;font-weight:700;cursor:pointer;font-family:'Plus Jakarta Sans',sans-serif;}
+.panel-ajuste{position:absolute;top:38px;right:10px;z-index:30;background:rgba(6,11,24,.95);backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.15);border-radius:10px;padding:12px 14px;width:230px;display:none;}
+.panel-ajuste.open{display:block;}
+.pa-title{font-size:11px;font-weight:800;color:rgba(255,255,255,.7);letter-spacing:1px;text-transform:uppercase;margin-bottom:10px;}
+.pa-row{margin-bottom:10px;}
+.pa-label{font-size:11px;color:rgba(255,255,255,.6);margin-bottom:4px;display:flex;justify-content:space-between;}
+.pa-label span{color:var(--orange);font-weight:700;}
+.pa-slider{width:100%;height:4px;border-radius:2px;accent-color:var(--orange);cursor:pointer;}
+.pa-close{width:100%;margin-top:8px;padding:7px;background:rgba(255,107,44,.7);border:none;border-radius:6px;color:#fff;font-size:12px;font-weight:700;cursor:pointer;font-family:'Plus Jakarta Sans',sans-serif;}
+.hero-content{padding:10px 20px 20px;}
+.logo-row{padding:12px 0 0;display:flex;align-items:center;gap:10px;}
+.logo-row img{height:26px;opacity:.9;}
+.code-pill{font-size:10px;font-weight:700;color:var(--orange);letter-spacing:1px;border:1px solid rgba(255,107,44,.3);padding:3px 10px;border-radius:4px;}
+.hero-eyebrow{font-size:11px;font-weight:800;letter-spacing:4px;color:var(--orange);margin:12px 0 4px;text-transform:uppercase;}
+.hero-title{font-weight:800;font-size:46px;line-height:.95;color:var(--warm);margin-bottom:12px;}
+.hero-title .hl{color:var(--orange);}
+.hero-sub{font-size:14px;color:var(--dim);line-height:1.6;margin-bottom:16px;padding-left:14px;border-left:2px solid var(--orange);}
+.pills{display:flex;gap:10px;margin-bottom:16px;flex-wrap:wrap;}
+.pill{background:rgba(255,255,255,.05);border:1px solid var(--border);border-radius:8px;padding:8px 12px;text-align:center;flex:1;min-width:60px;}
+.pill-n{display:block;font-weight:800;font-size:19px;color:var(--orange);}
+.pill-l{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;}
+.btn-hero{width:100%;padding:17px;background:linear-gradient(135deg,var(--orange),#D95520);color:#fff;border:none;border-radius:var(--radius);font-family:'Plus Jakarta Sans',sans-serif;font-weight:800;font-size:16px;cursor:pointer;transition:all .2s;text-transform:uppercase;letter-spacing:.5px;}
+.btn-hero:hover{filter:brightness(1.1);transform:translateY(-2px);}
+.w-note{font-size:10px;color:rgba(255,255,255,.25);text-align:center;margin-top:8px;}
+.stat-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0;}
+.stat-box{background:rgba(255,107,44,.08);border:1px solid rgba(255,107,44,.2);border-radius:10px;padding:14px;text-align:center;}
+.stat-n{display:block;font-weight:800;font-size:28px;color:var(--orange);}
+.stat-l{font-size:11px;color:var(--muted);line-height:1.4;margin-top:4px;}
+.risk-row{display:flex;gap:12px;padding:11px 13px;background:rgba(255,255,255,.04);border-radius:9px;margin-bottom:7px;border-left:3px solid var(--orange);}
+.norma-row{display:flex;gap:10px;margin-bottom:11px;align-items:flex-start;}
+.norma-num{width:24px;height:24px;background:var(--orange);color:#fff;border-radius:5px;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:800;flex-shrink:0;margin-top:1px;}
+.norma-t{font-size:13px;color:var(--dim);line-height:1.5;}
+.sc-top{padding:16px 18px 0;}
+.sc-num{font-size:10px;font-weight:700;letter-spacing:3px;color:var(--orange);text-transform:uppercase;margin-bottom:6px;}
+.scene-bg{width:100%;height:290px;border-radius:10px;overflow:hidden;margin-bottom:14px;}
+.scene-bg svg{width:100%;height:100%;display:block;}
+.sc-title{font-weight:800;font-size:22px;color:var(--warm);margin-bottom:10px;line-height:1.1;}
+.sc-txt{font-size:14px;color:var(--dim);line-height:1.6;margin-bottom:16px;padding:0 18px;}
+.choice-card{display:flex;align-items:center;gap:11px;width:calc(100% - 36px);margin:0 18px 9px;padding:13px 15px;background:rgba(255,255,255,.04);border:1px solid var(--border);border-radius:10px;text-align:left;cursor:pointer;transition:all .2s;color:var(--warm);}
+.choice-card:hover{background:rgba(255,107,44,.08);border-color:rgba(255,107,44,.35);transform:translateX(4px);}
+.choice-letter{width:28px;height:28px;background:rgba(255,107,44,.15);border-radius:6px;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;flex-shrink:0;color:var(--orange);}
+.choice-text{flex:1;font-size:13px;line-height:1.4;}
+.choice-arr{color:var(--muted);flex-shrink:0;}
+.choice-ok{background:rgba(34,197,94,.1)!important;border-color:var(--green)!important;}
+.choice-ok .choice-letter{background:var(--green);color:#fff;}
+.choice-ko{background:rgba(239,68,68,.1)!important;border-color:var(--danger)!important;}
+.choice-ko .choice-letter{background:var(--danger);color:#fff;}
+.sc-fb{padding:0 18px;display:none;}
+.fb-inner{display:flex;gap:11px;padding:14px 15px;border-radius:10px;margin-bottom:11px;}
+.fb-ok{background:rgba(34,197,94,.08);border:1px solid rgba(34,197,94,.25);}
+.fb-ko{background:rgba(239,68,68,.08);border:1px solid rgba(239,68,68,.25);}
+.fb-icon{width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:900;font-size:15px;flex-shrink:0;margin-top:2px;}
+.fb-ok .fb-icon{background:var(--green);color:#fff;}
+.fb-ko .fb-icon{background:var(--danger);color:#fff;}
+.fb-label{font-size:10px;font-weight:800;letter-spacing:1px;text-transform:uppercase;margin-bottom:5px;}
+.fb-ok .fb-label{color:var(--green);}
+.fb-ko .fb-label{color:var(--danger);}
+.fb-text{font-size:13px;line-height:1.55;color:var(--dim);}
+.btn-next{width:100%;padding:14px;background:linear-gradient(135deg,var(--orange),#D95520);color:#fff;border:none;border-radius:9px;font-family:'Plus Jakarta Sans',sans-serif;font-weight:700;font-size:15px;cursor:pointer;text-transform:uppercase;margin-bottom:14px;}
+.dots{display:flex;justify-content:center;gap:6px;padding:10px 0;}
+.dot{width:6px;height:6px;border-radius:50%;background:rgba(255,255,255,.18);transition:all .3s;}
+.dot.active{background:var(--orange);width:20px;border-radius:3px;}
+.dot.done{background:rgba(255,215,0,.45);}
+.tip-row{display:flex;gap:12px;margin-bottom:12px;align-items:flex-start;}
+.tip-num{font-weight:800;font-size:16px;color:var(--orange);flex-shrink:0;width:28px;line-height:1.2;}
+.tip-text{font-size:13px;line-height:1.55;color:var(--dim);}
+.check-row{display:flex;align-items:center;gap:10px;padding:9px 11px;background:rgba(255,255,255,.04);border-radius:7px;margin-bottom:6px;}
+.ck{color:var(--green);font-size:14px;flex-shrink:0;}
+.ck-t{font-size:13px;color:var(--dim);}
+.em-row{display:flex;gap:10px;margin-bottom:10px;align-items:flex-start;}
+.em-num{width:22px;height:22px;background:var(--danger);color:#fff;border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:800;flex-shrink:0;margin-top:1px;}
+.quiz-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;}
+.q-cnt{font-weight:700;font-size:18px;color:var(--orange);}
+.q-score{background:rgba(255,107,44,.1);border:1px solid rgba(255,107,44,.25);color:var(--orange);font-size:12px;font-weight:700;padding:5px 11px;border-radius:5px;}
+.q-txt{font-size:15px;font-weight:600;color:var(--warm);margin-bottom:16px;line-height:1.5;}
+.q-opt{display:flex;align-items:center;gap:10px;width:100%;padding:12px 15px;margin-bottom:8px;background:rgba(255,255,255,.04);border:1px solid var(--border);border-radius:9px;text-align:left;cursor:pointer;transition:all .2s;color:var(--warm);font-family:'Plus Jakarta Sans',sans-serif;}
+.q-opt:hover:not([disabled]){border-color:rgba(255,107,44,.35);background:rgba(255,107,44,.06);}
+.q-letter{width:26px;height:26px;background:rgba(255,107,44,.12);border-radius:5px;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:12px;color:var(--orange);flex-shrink:0;}
+.q-text{font-size:13px;line-height:1.4;}
+.q-ok{border-color:var(--green)!important;background:rgba(34,197,94,.08)!important;}
+.q-ok .q-letter{background:var(--green);color:#fff;}
+.q-ko{border-color:var(--danger)!important;background:rgba(239,68,68,.08)!important;}
+.q-ko .q-letter{background:var(--danger);color:#fff;}
+.q-fb{padding:12px 14px;border-radius:9px;font-size:13px;line-height:1.55;margin-top:4px;display:none;}
+.q-fb-ok{background:rgba(34,197,94,.07);border:1px solid rgba(34,197,94,.2);color:rgba(240,244,255,.85);}
+.q-fb-ko{background:rgba(239,68,68,.07);border:1px solid rgba(239,68,68,.2);color:rgba(240,244,255,.85);}
+.q-nxt{display:block;width:100%;padding:14px;background:linear-gradient(135deg,var(--orange),#D95520);color:#fff;border:none;border-radius:9px;font-family:'Plus Jakarta Sans',sans-serif;font-weight:700;font-size:15px;cursor:pointer;text-transform:uppercase;margin-top:12px;}
+.res-wrap{padding:30px 20px;text-align:center;}
+.res-badge{width:160px;height:160px;border-radius:50%;background:linear-gradient(135deg,var(--surface2),var(--surface));border:4px solid var(--orange);display:flex;flex-direction:column;align-items:center;justify-content:center;margin:0 auto 20px;animation:badge-pop .65s cubic-bezier(.34,1.56,.64,1);}
+@keyframes badge-pop{0%{transform:scale(0);opacity:0}100%{transform:scale(1);opacity:1}}
+.res-pct{font-weight:800;font-size:50px;color:var(--orange);line-height:1;}
+.res-label{font-size:10px;color:var(--muted);letter-spacing:1.5px;margin-top:3px;}
+.res-stars{display:flex;justify-content:center;gap:5px;margin:12px 0;}
+.star{font-size:22px;}
+.star-on{color:var(--yellow);}
+.star-off{color:rgba(255,255,255,.12);}
+.res-rank{font-weight:800;font-size:16px;letter-spacing:1.5px;text-transform:uppercase;padding:7px 20px;border-radius:7px;display:inline-block;margin:10px 0;}
+.rank-gold{background:rgba(255,107,44,.15);color:var(--orange);border:1px solid rgba(255,107,44,.4);}
+.rank-silver{background:rgba(192,192,192,.08);color:#C8C8C8;border:1px solid rgba(192,192,192,.22);}
+.rank-bronze{background:rgba(255,215,0,.1);color:var(--yellow);border:1px solid rgba(255,215,0,.25);}
+.res-det{font-size:13px;color:var(--muted);margin-bottom:8px;}
+.res-msg-box{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px;margin:14px 0;text-align:left;}
+.res-msg-box p{font-size:13px;color:var(--dim);line-height:1.6;}
+.res-capture{background:rgba(255,107,44,.07);border:1px solid rgba(255,107,44,.2);border-radius:10px;padding:14px;margin:12px 0;text-align:left;}
+.res-capture p{font-size:12px;color:var(--dim);line-height:1.5;}
+.res-capture strong{color:var(--orange);}
+.res-footer{font-size:10px;color:rgba(255,255,255,.18);margin-top:16px;line-height:1.6;}
+</style>
+<style id="capa-diseno">
+/* ── Capa de diseño Sirius (dic 2026): se aplica sobre los estilos originales ── */
+:root{--acento:#FF6B2C;--acento-suave:rgba(255,107,44,.10);}
+html{background:#04060b;}
+body{background:var(--bg);-webkit-font-smoothing:antialiased;}
+@media (min-width:640px){
+  html{background:radial-gradient(900px 520px at 50% -8%,var(--acento-suave),transparent 70%),#04060b;}
+  body{max-width:560px;margin:0 auto;box-shadow:0 0 0 1px rgba(255,255,255,.06),0 40px 140px rgba(0,0,0,.65);}
+}
+/* Portada: proporción fija en vez de 290 px, y un acercamiento lento en la foto activa */
+.hero-slider{height:auto;aspect-ratio:4/3;max-height:66vh;}
+.slide img{transform:scale(1.07);transition:transform 7s ease-out;will-change:transform;}
+.slide.active img{transform:scale(1);}
+.slide-overlay{background:linear-gradient(to bottom,rgba(0,0,0,.28) 0%,rgba(0,0,0,0) 38%,rgba(0,0,0,0) 58%,var(--bg) 100%);}
+.slide-label{font-size:11px;bottom:30px;left:20px;color:rgba(255,255,255,.8);text-shadow:0 1px 6px rgba(0,0,0,.6);}
+.hero-content{padding:4px 22px 30px;}
+.hero-title{font-size:clamp(42px,12vw,56px);letter-spacing:-.02em;}
+.hero-sub{font-size:15px;line-height:1.65;}
+.pill{border-radius:12px;padding:11px 10px;}
+.btn-hero{border-radius:14px;box-shadow:0 14px 34px -14px var(--acento);}
+.w-note{color:rgba(255,255,255,.42);line-height:1.5;}
+/* Tarjetas y lectura */
+.card{border-radius:16px;padding:22px 20px;margin:14px 16px 0;background-image:linear-gradient(180deg,rgba(255,255,255,.035),rgba(255,255,255,0));}
+.title{font-size:23px;letter-spacing:-.01em;}
+.subtitle,.norma-t,.pel-text,.tip-text,.fb-text,.sc-txt,.ck-t{line-height:1.7;}
+.risk-row,.check-row{border-radius:10px;}
+.nav-btn{border-radius:14px;margin-top:18px;margin-bottom:10px;}
+.btn-primary{box-shadow:0 12px 30px -14px var(--acento);}
+.hdr{padding:12px 18px;}
+/* Escenas: la foto completa en 16:9, sin recortar los costados */
+.scene-bg{height:auto;aspect-ratio:16/9;border-radius:14px;box-shadow:0 16px 40px -18px rgba(0,0,0,.8);}
+.scene-bg img{height:100%!important;border-radius:14px!important;}
+.choice-card,.q-opt{border-radius:12px;}
+.q-txt{font-size:16px;}
+/* Inspección fotográfica: puntos proporcionales a la pantalla */
+.scene-wrapper{border-radius:14px;box-shadow:0 16px 40px -18px rgba(0,0,0,.8);}
+.p-hit{width:clamp(38px,11vw,58px);height:clamp(38px,11vw,58px);}
+.s5-img{border-radius:12px;}
+/* Resultado */
+.res-msg-box,.res-capture,.res-commit{border-radius:14px;}
+@media (prefers-reduced-motion:reduce){.slide img{transition:none;transform:none;}}
+</style>
+</head>
+<body>
+
+<!-- BIENVENIDA -->
+<div class="screen active" id="s0">
+<div class="hero-wrap">
+<div class="hero-slider" id="hero-slider">
+  
+  <div class="slide active" id="vslide0">
+    <img src="img/vial/portada-1.webp" alt="Vía al Complejo Guaicaramo" style="width:100%;height:100%;object-fit:cover;object-position:center 40%;display:block;">
+  </div>
+  <div class="slide" id="vslide1">
+    <img src="img/vial/portada-2.webp" alt="Vía Barranca de Upía" style="width:100%;height:100%;object-fit:cover;object-position:center 35%;display:block;">
+  </div>
+  <div class="slide" id="vslide2">
+    <img src="img/vial/portada-3.webp" alt="Cultivos zona Guaicaramo" style="width:100%;height:100%;object-fit:cover;object-position:center center;display:block;">
+  </div>
+  <div class="slide" id="vslide3">
+    <img src="img/vial/portada-4.webp" alt="Jornada Seguridad Vial Sirius" style="width:100%;height:100%;object-fit:cover;object-position:center 30%;display:block;">
+  </div>
+  <div class="slide" id="vslide4">
+    <img src="img/vial/portada-5.webp" alt="Capacitación Vial Sirius" style="width:100%;height:100%;object-fit:cover;object-position:center center;display:block;">
+  </div>
+  <div class="slide-overlay"></div>
+  <div class="slide-label" id="slide-label">Vía al Complejo Guaicaramo</div>
+  <div class="slider-dots">
+    <button class="sdot active" onclick="goSlide(0)"></button>
+    <button class="sdot" onclick="goSlide(1)"></button>
+    <button class="sdot" onclick="goSlide(2)"></button>
+    <button class="sdot" onclick="goSlide(3)"></button>
+    <button class="sdot" onclick="goSlide(4)"></button>
+  </div>
+</div>
+<div class="hero-content">
+  <div class="logo-row"><img id="logo-w" alt="Sirius"><span class="code-pill">SG-SST · 1.21</span></div>
+  <div class="hero-eyebrow">▶ Misión</div>
+  <div class="hero-title">Llegar<br><span class="hl">Seguro</span></div>
+  <p class="hero-sub">Tomás trabaja en Sirius. Cada día enfrenta decisiones en la vía que pueden costarle la vida. Hoy, tú decides su camino.</p>
+  <div class="pills">
+    <div class="pill"><span class="pill-n">5</span><span class="pill-l">Escenas</span></div>
+    <div class="pill"><span class="pill-n">8</span><span class="pill-l">Preguntas</span></div>
+    <div class="pill"><span class="pill-n">~25'</span><span class="pill-l">Duración</span></div>
+  </div>
+  <button class="btn-hero" onclick="go('s1')">▶&nbsp; Iniciar Capacitación</button>
+  <div class="w-note">Ley 769/02 · Ley 1503/11 · PESV · Decreto 1072/15 · PTSST-005</div>
+</div>
+</div>
+</div>
+
+<!-- INTRO -->
+<div class="screen" id="s1">
+<div class="hdr"><img id="logo1" alt="Sirius"><span class="hdr-t">Misión: Llegar Seguro</span><span class="hdr-code">1.21</span></div>
+<div class="pbar-wrap"><div class="pbar-fill" style="width:7%"></div></div>
+<div class="ca">
+<div class="card" style="background:linear-gradient(135deg,#0E1526,#1A2540);border-color:rgba(255,107,44,.2);">
+<div class="eyebrow">Briefing de Misión</div>
+<div class="title">¿Por qué la vía también es tu trabajo?</div>
+<p class="subtitle" style="margin-bottom:16px;">Los accidentes de tránsito son la <strong style="color:var(--orange)">primera causa de muerte accidental</strong> en Colombia. En el Meta, las vías rurales concentran los índices más altos.</p>
+<div class="stat-grid">
+<div class="stat-box"><span class="stat-n">40%</span><span class="stat-l">De accidentes laborales ocurren en trayecto casa-trabajo</span></div>
+<div class="stat-box"><span class="stat-n">72%</span><span class="stat-l">De víctimas fatales van en moto en vías rurales (Meta)</span></div>
+</div>
+<p style="font-size:13px;color:var(--dim);margin:14px 0 12px;">Riesgos específicos en las vías al Complejo Guaicaramo:</p>
+<div class="risk-row"><span style="font-size:17px;">&#127783;</span><span style="font-size:13px;color:var(--dim);line-height:1.5;">Tramos destapados con barro en temporada de lluvias</span></div>
+<div class="risk-row"><span style="font-size:17px;">&#128004;</span><span style="font-size:13px;color:var(--dim);line-height:1.5;">Cruces frecuentes de ganado sin señalización previa</span></div>
+<div class="risk-row"><span style="font-size:17px;">&#127769;</span><span style="font-size:13px;color:var(--dim);line-height:1.5;">Tramos sin iluminación en horario nocturno y madrugada</span></div>
+<div class="risk-row"><span style="font-size:17px;">&#128667;</span><span style="font-size:13px;color:var(--dim);line-height:1.5;">Tráfico de tractores y vehículos agroindustriales pesados</span></div>
+</div>
+<div class="card card-dark">
+<div class="eyebrow">Marco Normativo</div>
+<div class="norma-row"><div class="norma-num">1</div><p class="norma-t"><strong style="color:var(--orange)">Ley 769/02</strong> — Código Nacional de Tránsito: normas para vehículos y conductores.</p></div>
+<div class="norma-row"><div class="norma-num">2</div><p class="norma-t"><strong style="color:var(--orange)">Ley 1503/11</strong> — Plan Estratégico de Seguridad Vial (PESV): obligación del empleador.</p></div>
+<div class="norma-row"><div class="norma-num">3</div><p class="norma-t"><strong style="color:var(--orange)">Decreto 1072/15</strong> — El riesgo vial forma parte del SG-SST de la empresa.</p></div>
+<div class="norma-row"><div class="norma-num">4</div><p class="norma-t"><strong style="color:var(--orange)">PTSST-005</strong> — Política de Seguridad Vial Sirius: compromisos y lineamientos internos.</p></div>
+</div>
+</div>
+<button class="nav-btn btn-primary" onclick="startScenes()">&#127949; Ayudar a Tomás</button>
+</div>
+
+<!-- ESCENAS -->
+<div class="screen" id="s-sc">
+<div class="hdr"><img id="logo-sc" alt="Sirius"><span class="hdr-t" id="sc-hdr-t">Escena 1 de 5</span><span class="hdr-code">MISIÓN</span></div>
+<div class="pbar-wrap"><div class="pbar-fill" id="sc-pbar"></div></div>
+<div style="flex:1;overflow-y:auto;padding-bottom:16px;">
+<div class="sc-top">
+<div class="sc-num" id="sc-num">ESCENA 1 DE 5</div>
+<div class="scene-bg" id="sc-bg"><svg id="sc-svg" viewBox="0 0 400 290" width="100%" height="290"></svg></div>
+<div class="sc-title" id="sc-title"></div>
+</div>
+<p class="sc-txt" id="sc-txt"></p>
+<div id="sc-choices"></div>
+<div class="sc-fb" id="sc-fb"></div>
+<div class="dots" id="sc-dots"></div>
+</div>
+</div>
+
+<!-- INFOGRAFIA -->
+<div class="screen" id="s-inf">
+<div class="hdr"><img id="logo-inf" alt="Sirius"><span class="hdr-t">Protocolo Vial Sirius</span><span class="hdr-code">1.21</span></div>
+<div class="pbar-wrap"><div class="pbar-fill" style="width:72%"></div></div>
+<div class="ca">
+<div class="card">
+<div class="eyebrow">10 Reglas de Misión</div>
+<div class="title" style="margin-bottom:16px;">Comportamientos seguros en la vía</div>
+<div id="tips-list"></div>
+</div>
+<div class="card card-dark">
+<div class="eyebrow">Documentos Obligatorios</div>
+<div class="check-row"><span class="ck">✓</span><span class="ck-t"><strong>SOAT</strong> — Seguro Obligatorio de Accidentes de Tránsito (vigente)</span></div>
+<div class="check-row"><span class="ck">✓</span><span class="ck-t"><strong>RTM</strong> — Revisión Técnico-Mecánica (obligatoria &gt;2 años de fabricación)</span></div>
+<div class="check-row"><span class="ck">✓</span><span class="ck-t"><strong>Licencia de conducción</strong> — categoría apropiada al vehículo</span></div>
+<div class="check-row"><span class="ck">✓</span><span class="ck-t"><strong>Tarjeta de propiedad</strong> del vehículo</span></div>
+</div>
+<div class="card" style="background:rgba(255,107,44,.06);border-color:rgba(255,107,44,.18);">
+<div class="eyebrow">EPP en Moto — Ley 769/02</div>
+<div class="check-row"><span class="ck">✓</span><span class="ck-t"><strong>Casco homologado</strong> con certificación NTC</span></div>
+<div class="check-row"><span class="ck">✓</span><span class="ck-t"><strong>Chaleco reflectivo</strong> con elementos retrorreflectivos</span></div>
+<div class="check-row"><span class="ck">✓</span><span class="ck-t"><strong>Guantes</strong> de protección para conducción</span></div>
+<div class="check-row"><span class="ck">✓</span><span class="ck-t"><strong>Calzado cerrado</strong> con protección en el tobillo</span></div>
+</div>
+<div class="card" style="background:rgba(239,68,68,.06);border-color:rgba(239,68,68,.18);">
+<div class="eyebrow" style="color:var(--danger);">Protocolo de Emergencia</div>
+<div class="em-row"><div class="em-num">1</div><span style="font-size:13px;color:var(--dim);">Llama al <strong style="color:var(--orange)">123</strong> (emergencias) inmediatamente</span></div>
+<div class="em-row"><div class="em-num">2</div><span style="font-size:13px;color:var(--dim);">Avisa a <strong style="color:var(--orange)">SST Sirius</strong> dentro de las 24 horas siguientes</span></div>
+<div class="em-row"><div class="em-num">3</div><span style="font-size:13px;color:var(--dim);"><strong>NO muevas</strong> al lesionado — posible trauma cervical</span></div>
+<div class="em-row"><div class="em-num">4</div><span style="font-size:13px;color:var(--dim);">Conserva <strong>evidencias</strong>: fotos, testigos, número de placa</span></div>
+<div class="em-row"><div class="em-num">5</div><span style="font-size:13px;color:var(--dim);">Acude a la <strong>IPS ARL Positiva</strong> para valoración médica</span></div>
+</div>
+</div>
+<button class="nav-btn btn-primary" onclick="go('s-quiz');initQuiz()">&#128221; Quiz Final</button>
+</div>
+
+<!-- QUIZ -->
+<div class="screen" id="s-quiz">
+<div class="hdr"><img id="logo-q" alt="Sirius"><span class="hdr-t">Quiz · Seguridad Vial</span><span class="hdr-code">1.21</span></div>
+<div class="pbar-wrap"><div class="pbar-fill" id="q-pbar"></div></div>
+<div class="ca">
+<div class="card">
+<div class="quiz-top"><span class="q-cnt" id="q-cnt">P1/8</span><span class="q-score" id="q-sc">0 / 0</span></div>
+<div class="q-txt" id="q-txt"></div>
+<div id="q-opts"></div>
+<div class="q-fb" id="q-fb"></div>
+<button class="q-nxt" id="q-nxt" onclick="nextQ()">Siguiente →</button>
+</div>
+</div>
+</div>
+
+<!-- RESULTADO -->
+<div class="screen" id="s-res">
+<div class="hdr"><img id="logo-r" alt="Sirius"><span class="hdr-t">Misión Completada</span><span class="hdr-code">1.21</span></div>
+<div class="ca">
+<div class="res-wrap">
+<div class="res-badge"><div class="res-pct" id="res-pct">0%</div><div class="res-label">PUNTUACIÓN</div></div>
+<div class="res-stars" id="res-stars"></div>
+<div class="res-rank" id="res-rank">CONDUCTOR EXPERTO</div>
+<div class="res-det" id="res-det"></div>
+<div class="res-msg-box"><p id="res-msg"></p></div>
+<div class="res-capture"><p><strong>&#9989; Resultado enviado:</strong><br>Tu puntuación se envía automáticamente al SG-SST de Sirius. La barra inferior confirma cuando queda registrada.</p></div>
+<div class="res-footer">Sirius Regenerative Solutions S.A.S. ZOMAC · NIT 901.377.064-8<br>SG-SST 2026 · FT-SST-019 · Capacitación 1.21</div>
+</div>
+</div>
+<button class="nav-btn btn-ghost" style="margin-bottom:20px;" onclick="location.reload()">↻ Repetir capacitación</button>
+</div>
+
+<script>
+
+const LOGO_DATA="img/logo-sirius.png";
+document.querySelectorAll('img[id^="logo"]').forEach(i=>i.src=LOGO_DATA);
+
+// SLIDER
+const SLIDE_LABELS=['Vía al Complejo Guaicaramo','Vía Barranca de Upía · Meta','Cultivos zona Guaicaramo','Jornada de Seguridad Vial · Sirius','Capacitación Vial · Sirius'];
+let curSlide=0;
+function goSlide(n){
+  document.querySelectorAll('.slide').forEach((s,i)=>{s.classList.toggle('active',i===n);});
+  document.querySelectorAll('.sdot').forEach((d,i)=>{d.classList.toggle('active',i===n);});
+  document.getElementById('slide-label').textContent=SLIDE_LABELS[n];
+  curSlide=n;
+}
+setInterval(()=>{goSlide((curSlide+1)%5);},4000);
+
+// AJUSTE FOTOS
+function cargarPosiciones(){
+  try{
+    const saved=localStorage.getItem('sirius_vial_pos2');
+    if(saved){
+      const pos=JSON.parse(saved);
+      pos.forEach((p,i)=>{
+        const img=document.querySelector('#vslide'+i+' img');
+        if(img)img.style.objectPosition='center '+p+'%';
+        const inp=document.getElementById('vadj'+i);
+        const lbl=document.getElementById('vv'+i);
+        if(inp)inp.value=p;
+        if(lbl)lbl.textContent=p+'%';
+      });
+    }
+  }catch(e){}
+}
+function ajustarFoto(idx,val){
+  const img=document.querySelector('#vslide'+idx+' img');
+  if(img)img.style.objectPosition='center '+val+'%';
+  const lbl=document.getElementById('vv'+idx);
+  if(lbl)lbl.textContent=val+'%';
+  goSlide(idx);
+  try{
+    const saved=localStorage.getItem('sirius_vial_pos2');
+    const pos=saved?JSON.parse(saved):[40,35,50,30,50];
+    pos[idx]=parseInt(val);
+    localStorage.setItem('sirius_vial_pos2',JSON.stringify(pos));
+  }catch(e){}
+}
+function toggleAjuste(e){
+  if(e)e.stopPropagation();
+  document.getElementById('vpanel-ajuste').classList.toggle('open');
+}
+document.addEventListener('click',function(e){
+  const panel=document.getElementById('vpanel-ajuste');
+  if(panel&&panel.classList.contains('open')&&!panel.contains(e.target)&&!e.target.classList.contains('btn-ajuste')){
+    panel.classList.remove('open');
+  }
+});
+
+
+// NAVEGACION
+function go(id){
+  document.querySelectorAll('.screen').forEach(s=>{s.classList.remove('active');s.style.opacity='0';});
+  const el=document.getElementById(id);
+  if(!el)return;
+  el.classList.add('active');
+  setTimeout(()=>{el.style.opacity='1';},50);
+  window.scrollTo(0,0);
+}
+
+// DATOS ESCENAS
+const SCENES=[
+  {id:1,type:'morning',t:'Tomás sale a trabajar',txt:'Son las 6:00 AM. Tomás debe llegar al Complejo Guaicaramo antes de las 7. Sale apresurado a su moto. ¿Qué debería hacer primero?',
+   ch:[{t:'Salir de inmediato, ya va tarde y el jefe no perdona',ok:false},{t:'Revisar casco, SOAT, RTM, licencia, guantes y chaleco antes de arrancar',ok:true}],
+   fok:'Correcto. Tomás verificó todos sus documentos y EPP antes de salir. La Ley 769/02 y la Política PTSST-005 de Sirius lo exigen.',
+   fko:'Salir sin verificar es peligroso. La Ley 769/02 exige llevar siempre SOAT, RTM vigente y licencia. El casco y el chaleco reflectivo son obligatorios.'},
+  {id:2,type:'rain',t:'La vía destapada',txt:'El tramo a la finca tiene 3 km sin pavimentar. Llovió toda la noche y el camino está lodoso. Tomás habitualmente va a 60 km/h. ¿Qué debe hacer?',
+   ch:[{t:'Ir a 60 km/h como siempre, ya conoce la vía',ok:false},{t:'Reducir a 20-30 km/h, mantener distancia y posición central en la vía',ok:true}],
+   fok:'Decisión correcta. En vías lodosas la distancia de frenado aumenta hasta 3 veces. El conductor DEBE adaptar la velocidad a las condiciones reales de la vía (Ley 769/02, Art. 106).',
+   fko:'Mantener 60 km/h en vía lodosa es muy peligroso. En terreno húmedo el agarre se reduce drásticamente. La Ley 769/02 obliga a adaptar la velocidad a las condiciones.'},
+  {id:3,type:'cattle',t:'El cruce de ganado',txt:'De repente, una manada de vacas cruza la vía frente a Tomás. Están a unos 30 metros. Tomás va a 35 km/h. ¿Cuál es la reacción correcta?',
+   ch:[{t:'Pitar fuertemente y frenar de golpe con ambas manos',ok:false},{t:'Soltar el acelerador, frenar suavemente y esperar que el ganado cruce',ok:true}],
+   fok:'Reacción perfecta. Frenar suavemente evita el derrape. El ganado en vía es un peligro recurrente en las vías del Llano. Nunca hagas maniobras bruscas.',
+   fko:'Frenar de golpe en moto puede causar un derrape fatal. El pito fuerte asusta a los animales y los hace reaccionar de forma impredecible.'},
+  {id:4,type:'fatigue',t:'La fatiga al volante',txt:'Son las 3 PM. Tomás lleva 9 horas de trabajo y debe regresar en moto. Siente los párpados pesados. Le faltan 15 minutos. ¿Qué debe hacer?',
+   ch:[{t:'Continuar, ya casi llega y no quiere llegar tarde a su casa',ok:false},{t:'Parar en un lugar seguro, descansar 15-20 min o llamar a alguien que lo recoja',ok:true}],
+   fok:'Decisión que puede salvar su vida. La fatiga duplica el tiempo de reacción y cuadruplica el riesgo de accidente. «Faltan solo 15 minutos» es una de las frases más peligrosas en seguridad vial.',
+   fko:'La fatiga es tan peligrosa como el alcohol. Párpados pesados, mente en blanco o visión borrosa son señales de alerta inmediata. Nunca fuerces el trayecto.'},
+  {id:5,type:'accident',t:'Accidente en la vía',txt:'Tomás encuentra a un compañero caído con la moto en la cuneta. Está consciente pero quejándose de dolor en el cuello. ¿Qué debe hacer Tomás?',
+   ch:[{t:'Levantarlo y ayudarlo a moverse, está en la vía y puede ser peligroso',ok:false},{t:'Llamar al 123, señalizar el área, NO mover al herido y avisar al empleador',ok:true}],
+   fok:'Respuesta correcta. Mover a alguien con posible trauma cervical puede causar parálisis permanente. Protocolo: 1) Llamar al 123, 2) Señalizar, 3) NO mover al herido, 4) Avisar al empleador (Res. 1401/07).',
+   fko:'Mover a alguien con trauma en cuello puede causar parálisis permanente. El protocolo siempre es: NO MOVER, llamar al 123, señalizar y esperar. Reporta el accidente dentro de las 24 horas.'}
+];
+
+const TIPS=[
+  'Usa siempre casco homologado (NTC), chaleco reflectivo y guantes. Sin excepción, sin importar la distancia.',
+  'Lleva siempre SOAT vigente, RTM, licencia de conducción y tarjeta de propiedad.',
+  'Adapta tu velocidad a las condiciones reales de la vía. En vía mojada o destapada, reduce drásticamente.',
+  'Mantén distancia de seguridad mínima de 10 metros con el vehículo de adelante en vía rural.',
+  'No uses el celular mientras conduces. Ni con audífonos, ni en semáforos, ni en paradas cortas.',
+  'Si sientes fatiga o sueño: para en un lugar seguro y descansa. Nunca fuerces el trayecto.',
+  'De noche: luces encendidas siempre, chaleco reflectivo y velocidad reducida.',
+  'En vías del Llano: anticipa cruces de ganado. No hagas maniobras bruscas al ver animales.',
+  'Cero alcohol al conducir. La Ley 769 permite máximo 0.4 g/L en sangre, pero lo ideal es cero.',
+  'En accidente: llama al 123, señaliza la zona, avisa a SST Sirius y no muevas al herido.'
+];
+
+const QZ=[
+  {q:'En la vía a Guaicaramo encuentras el camino lodoso después de una noche de lluvia. ¿Qué debes hacer?',
+   opts:['Mantener la velocidad habitual, ya conoces la vía','Reducir la velocidad a 20-30 km/h y aumentar la distancia de seguridad','Acelerar para pasar rápido la parte lodosa','Parar y esperar que seque el camino'],
+   ok:1,exp:'La Ley 769/02 (Art. 106) obliga a adaptar la velocidad a las condiciones reales de la vía. En terreno lodoso el agarre se reduce y la distancia de frenado puede triplicarse. 20-30 km/h es lo apropiado en estas condiciones.'},
+  {q:'¿Cuáles son los documentos OBLIGATORIOS para conducir una motocicleta en Colombia?',
+   opts:['Solo el casco y la licencia','SOAT, RTM, licencia de conducción y tarjeta de propiedad','SOAT y seguro de vida personal','Solo la licencia y el SOAT'],
+   ok:1,exp:'La Ley 769 de 2002 exige para conducir legalmente: SOAT vigente, Revisión Técnico-Mecánica (para vehículos con más de 2 años), licencia de conducción categoría apropiada y tarjeta de propiedad. El seguro de vida personal es voluntario.'},
+  {q:'Según la Ley 1503 de 2011 sobre seguridad vial laboral, ¿quién es responsable?',
+   opts:['Solo el conductor','Solo el empleador a través del PESV','Tanto el conductor como el empleador','Únicamente la ARL'],
+   ok:2,exp:'La Ley 1503/11 establece responsabilidades compartidas: el EMPLEADOR debe implementar el Plan Estratégico de Seguridad Vial (PESV) y el TRABAJADOR debe cumplir las normas de tránsito. Sirius formaliza esto en su Política PTSST-005.'},
+  {q:'Vas conduciendo a Sirius y ves que se te viene el sueño aunque te faltan 10 minutos. ¿Qué haces?',
+   opts:['Continúas, en 10 minutos ya llegas','Bajas el vidrio para que el aire frío te despierte','Paras en un lugar seguro a descansar aunque sea 15 minutos','Tomas mucho café y aceleras para llegar rápido'],
+   ok:2,exp:'La fatiga duplica el tiempo de reacción y cuadruplica el riesgo de accidente (ANSV). "Faltan solo 10 minutos" es una de las frases más peligrosas en seguridad vial. La única solución es descansar. El café mitiga temporalmente pero no elimina la fatiga.'},
+  {q:'¿Cuál es la velocidad máxima permitida en vías rurales secundarias en Colombia?',
+   opts:['80 km/h','100 km/h','60 km/h','50 km/h'],
+   ok:2,exp:'Según el artículo 106 de la Ley 769 de 2002, la velocidad máxima en vías rurales secundarias es 60 km/h. En condiciones adversas (lluvia, barro, niebla) el conductor DEBE reducirla a un nivel seguro, independientemente del límite máximo.'},
+  {q:'Encuentras a un compañero accidentado en la vía con queja de dolor en el cuello. ¿Qué es lo primero?',
+   opts:['Moverlo fuera de la vía para que no lo atropellen','Llamar al 123, señalizar la zona y NO mover al herido','Administrarle agua y medicamentos','Esperar que otro conductor pare y te ayude'],
+   ok:1,exp:'Mover a alguien con trauma cervical puede causar parálisis permanente. El protocolo correcto: 1) Llamar al 123, 2) Señalizar la zona, 3) Mantener al herido quieto y abrigado, 4) Avisar al empleador. Solo se mueve si hay riesgo inmediato de incendio (Res. 1401/07).'},
+  {q:'Un compañero te dice que sale en moto sin chaleco reflectivo porque el camino es corto. ¿Qué le dices?',
+   opts:['Que tiene razón, en distancias cortas no es necesario','Que el chaleco es obligatorio por ley sin importar la distancia, y protege su vida','Que solo lo necesita de noche','Que lo use si quiere, es su decisión'],
+   ok:1,exp:'La Ley 769/02 y el Decreto 4040/04 establecen que el chaleco reflectivo es obligatorio para motociclistas en todo momento, sin excepción por distancia o horario. En caso de accidente sin chaleco, la responsabilidad civil del conductor aumenta.'},
+  {q:'¿En cuánto tiempo debe reportarse un accidente de trabajo ocurrido en la vía al empleador?',
+   opts:['Dentro de los 3 días hábiles','Dentro de las 24 horas siguientes al evento','Dentro de los 15 días calendario','Solo si hay lesionados graves'],
+   ok:1,exp:'Según la Resolución 1401 de 2007 y el Decreto 1072 de 2015, todo accidente de trabajo (incluido el de trayecto casa-trabajo) debe reportarse al empleador dentro de las 24 horas siguientes. El empleador tiene 2 días hábiles para reportarlo a la ARL.'}
+];
+
+let cSc=0,scScore=0,cQ=0,qScore=0;
+
+function startScenes(){cSc=0;scScore=0;go('s-sc');renderSc();}
+
+const SCENE_SVGS={morning:`<svg viewBox="0 0 400 190" xmlns="http://www.w3.org/2000/svg" width="100%" style="display:block;">
+<defs>
+<linearGradient id="gm1" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#020408"/><stop offset="55%" stop-color="#060B18"/><stop offset="100%" stop-color="#0E1526"/></linearGradient>
+<radialGradient id="gm2" cx="50%" cy="100%"><stop offset="0%" stop-color="#FF9B40" stop-opacity=".35"/><stop offset="100%" stop-color="#FF6B2C" stop-opacity="0"/></radialGradient>
+</defs>
+<rect width="400" height="190" fill="url(#gm1)"/>
+<rect y="95" width="400" height="95" fill="#161C28"/>
+<line x1="200" y1="95" x2="200" y2="125" stroke="#FFD700" stroke-width="3" stroke-opacity=".8"/>
+<line x1="200" y1="138" x2="199.5" y2="162" stroke="#FFD700" stroke-width="3.5" stroke-opacity=".75"/>
+<line x1="199" y1="175" x2="198" y2="190" stroke="#FFD700" stroke-width="4.5" stroke-opacity=".65"/>
+<line x1="200" y1="95" x2="400" y2="190" stroke="white" stroke-width="1.5" stroke-opacity=".28"/>
+<line x1="200" y1="95" x2="0" y2="190" stroke="white" stroke-width="1.5" stroke-opacity=".28"/>
+<ellipse cx="200" cy="150" rx="90" ry="55" fill="url(#gm2)"/>
+<text x="200" y="58" text-anchor="middle" font-family="Georgia,serif" font-size="20" fill="rgba(240,244,255,.35)" font-style="italic">06:00 AM</text>
+<text x="200" y="82" text-anchor="middle" font-size="9" fill="rgba(255,215,0,.55)" font-weight="bold" font-family="Arial">INICIO DE MISIÓN</text>
+</svg>`,rain:`<svg viewBox="0 0 400 190" xmlns="http://www.w3.org/2000/svg" width="100%" style="display:block;">
+<defs><linearGradient id="gr1" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#060B18"/><stop offset="100%" stop-color="#1A2030"/></linearGradient></defs>
+<rect width="400" height="190" fill="url(#gr1)"/>
+<rect y="95" width="400" height="95" fill="#1A2030"/>
+<line x1="200" y1="95" x2="200" y2="125" stroke="#FFD700" stroke-width="3" stroke-opacity=".75"/>
+<line x1="200" y1="138" x2="199.5" y2="162" stroke="#FFD700" stroke-width="3.5" stroke-opacity=".7"/>
+<line x1="200" y1="95" x2="400" y2="190" stroke="white" stroke-width="1.5" stroke-opacity=".25"/>
+<line x1="200" y1="95" x2="0" y2="190" stroke="white" stroke-width="1.5" stroke-opacity=".25"/>
+<line x1="80" y1="0" x2="70" y2="38" stroke="rgba(140,185,255,.35)" stroke-width="1"/>
+<line x1="120" y1="10" x2="110" y2="48" stroke="rgba(140,185,255,.35)" stroke-width="1"/>
+<line x1="160" y1="4" x2="150" y2="42" stroke="rgba(140,185,255,.35)" stroke-width="1"/>
+<line x1="200" y1="0" x2="190" y2="38" stroke="rgba(140,185,255,.35)" stroke-width="1"/>
+<line x1="240" y1="8" x2="230" y2="46" stroke="rgba(140,185,255,.35)" stroke-width="1"/>
+<line x1="280" y1="2" x2="270" y2="40" stroke="rgba(140,185,255,.35)" stroke-width="1"/>
+<line x1="320" y1="10" x2="310" y2="48" stroke="rgba(140,185,255,.35)" stroke-width="1"/>
+<line x1="40" y1="18" x2="30" y2="56" stroke="rgba(140,185,255,.35)" stroke-width="1"/>
+<line x1="360" y1="0" x2="350" y2="38" stroke="rgba(140,185,255,.35)" stroke-width="1"/>
+<text x="200" y="78" text-anchor="middle" font-size="9" fill="rgba(140,185,255,.65)" font-weight="bold" font-family="Arial">VIA DESTAPADA - LLUVIA</text>
+</svg>`,cattle:`<svg viewBox="0 0 400 190" xmlns="http://www.w3.org/2000/svg" width="100%" style="display:block;">
+<defs><linearGradient id="gc1" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#100C00"/><stop offset="100%" stop-color="#1A1200"/></linearGradient></defs>
+<rect width="400" height="190" fill="url(#gc1)"/>
+<rect y="95" width="400" height="95" fill="#1A1200"/>
+<line x1="200" y1="95" x2="200" y2="125" stroke="#FFD700" stroke-width="3" stroke-opacity=".75"/>
+<line x1="200" y1="95" x2="400" y2="190" stroke="white" stroke-width="1.5" stroke-opacity=".25"/>
+<line x1="200" y1="95" x2="0" y2="190" stroke="white" stroke-width="1.5" stroke-opacity=".25"/>
+<ellipse cx="130" cy="82" rx="28" ry="16" fill="#2A1F00" opacity=".9"/>
+<ellipse cx="130" cy="72" rx="10" ry="9" fill="#2A1F00"/>
+<rect x="120" y="95" width="5" height="14" fill="#1E1600"/>
+<rect x="128" y="95" width="5" height="14" fill="#1E1600"/>
+<rect x="136" y="95" width="5" height="14" fill="#1E1600"/>
+<ellipse cx="250" cy="82" rx="28" ry="16" fill="#241C00" opacity=".9"/>
+<ellipse cx="250" cy="72" rx="10" ry="9" fill="#241C00"/>
+<rect x="240" y="95" width="5" height="14" fill="#1E1600"/>
+<rect x="248" y="95" width="5" height="14" fill="#1E1600"/>
+<rect x="256" y="95" width="5" height="14" fill="#1E1600"/>
+<text x="200" y="58" text-anchor="middle" font-size="10" fill="rgba(255,215,0,.55)" font-weight="bold" font-family="Arial">ATENCION - GANADO EN VIA</text>
+<polygon points="195,22 200,10 205,22 203,22 203,32 197,32 197,22" fill="rgba(255,165,0,.65)"/>
+</svg>`,fatigue:`<svg viewBox="0 0 400 190" xmlns="http://www.w3.org/2000/svg" width="100%" style="display:block;">
+<defs><linearGradient id="gf1" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#060E18"/><stop offset="100%" stop-color="#0E1826"/></linearGradient></defs>
+<rect width="400" height="190" fill="url(#gf1)"/>
+<rect y="95" width="400" height="95" fill="#0E1826"/>
+<line x1="200" y1="95" x2="200" y2="120" stroke="#FFD700" stroke-width="3" stroke-opacity=".45"/>
+<line x1="200" y1="95" x2="400" y2="190" stroke="white" stroke-width="1.5" stroke-opacity=".15"/>
+<line x1="200" y1="95" x2="0" y2="190" stroke="white" stroke-width="1.5" stroke-opacity=".15"/>
+<text x="200" y="45" text-anchor="middle" font-family="Georgia" font-size="20" fill="rgba(240,244,255,.1)" font-style="italic">zzz...</text>
+<text x="145" y="72" text-anchor="middle" font-family="Georgia" font-size="13" fill="rgba(240,244,255,.07)" font-style="italic">zzz...</text>
+<rect x="0" y="0" width="400" height="190" fill="rgba(10,15,30,.35)"/>
+<text x="200" y="78" text-anchor="middle" font-size="9" fill="rgba(239,68,68,.7)" font-weight="bold" font-family="Arial">ALERTA - FATIGA AL VOLANTE</text>
+</svg>`,accident:`<svg viewBox="0 0 400 190" xmlns="http://www.w3.org/2000/svg" width="100%" style="display:block;">
+<defs><linearGradient id="ga1" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#120404"/><stop offset="100%" stop-color="#1E0808"/></linearGradient></defs>
+<rect width="400" height="190" fill="url(#ga1)"/>
+<rect y="95" width="400" height="95" fill="#1E0808"/>
+<line x1="200" y1="95" x2="200" y2="125" stroke="#FFD700" stroke-width="3" stroke-opacity=".75"/>
+<line x1="200" y1="95" x2="400" y2="190" stroke="white" stroke-width="1.5" stroke-opacity=".28"/>
+<line x1="200" y1="95" x2="0" y2="190" stroke="white" stroke-width="1.5" stroke-opacity=".28"/>
+<polygon points="140,28 160,28 155,68 145,68" fill="rgba(255,165,0,.5)"/>
+<polygon points="140,72 160,72 158,88 142,88" fill="rgba(255,165,0,.5)"/>
+<circle cx="258" cy="48" r="6" fill="rgba(239,68,68,.65)"/>
+<circle cx="258" cy="48" r="12" fill="rgba(239,68,68,.2)"/>
+<circle cx="258" cy="48" r="20" fill="rgba(239,68,68,.07)"/>
+<text x="200" y="78" text-anchor="middle" font-size="9" fill="rgba(239,68,68,.75)" font-weight="bold" font-family="Arial">EMERGENCIA EN VIA</text>
+</svg>`};
+
+function renderSc(){
+  const s=SCENES[cSc];
+  document.getElementById('sc-pbar').style.width=Math.round(10+((cSc+1)/SCENES.length*55))+'%';
+  document.getElementById('sc-hdr-t').textContent='Escena '+s.id+' de '+SCENES.length;
+  document.getElementById('sc-num').textContent='ESCENA '+s.id+' DE '+SCENES.length;
+  document.getElementById('sc-title').textContent=s.t;
+  document.getElementById('sc-txt').textContent=s.txt;
+  const svg=document.getElementById('sc-svg');
+  const scBg=document.getElementById('sc-bg');
+  const imgMap = {
+    morning:  'img/vial/escena-madrugada.webp',
+    rain:     'img/vial/escena-lluvia.webp',
+    cattle:   'img/vial/escena-ganado.webp',
+    fatigue:  'img/vial/escena-fatiga.webp',
+    accident: 'img/vial/escena-accidente.webp'
+  };
+  if(imgMap[s.type]){
+    const pos={morning:'center 45%',rain:'center 50%',cattle:'center 50%',fatigue:'center 50%',accident:'right 75%'};
+    scBg.innerHTML='<img src="'+imgMap[s.type]+'" alt="Escena vial" style="width:100%;height:290px;object-fit:cover;object-position:'+( pos[s.type]||'center')+';border-radius:10px;display:block;">';
+  } else {
+    scBg.innerHTML='<svg id="sc-svg" viewBox="0 0 400 290" width="100%" height="290"></svg>';
+    const svgNew=document.getElementById('sc-svg');
+    if(svgNew&&SCENE_SVGS[s.type])svgNew.innerHTML=SCENE_SVGS[s.type];
+  }
+  const ch=document.getElementById('sc-choices');
+  ch.innerHTML=s.ch.map((c,i)=>'<button class="choice-card" onclick="ansSc('+i+')" ><span class="choice-letter">'+String.fromCharCode(65+i)+'</span><span class="choice-text">'+c.t+'</span><span class="choice-arr">→</span></button>').join('');
+  document.getElementById('sc-fb').style.display='none';
+  document.getElementById('sc-fb').innerHTML='';
+  document.getElementById('sc-dots').innerHTML=SCENES.map((_,i)=>'<div class="dot '+(i<cSc?'done':i===cSc?'active':'')+'"></div>').join('');
+}
+
+function ansSc(idx){
+  const s=SCENES[cSc];const ok=s.ch[idx].ok;if(ok)scScore++;
+  document.querySelectorAll('.choice-card').forEach((b,i)=>{b.disabled=true;b.style.cursor='default';if(s.ch[i].ok)b.classList.add('choice-ok');else if(i===idx&&!ok)b.classList.add('choice-ko');});
+  const fb=document.getElementById('sc-fb');
+  fb.innerHTML='<div class="fb-inner '+(ok?'fb-ok':'fb-ko')+'"><div class="fb-icon">'+(ok?'✓':'✕')+'</div><div><div class="fb-label">'+(ok?'DECISIÓN CORRECTA':'DECISIÓN INCORRECTA')+'</div><p class="fb-text">'+(ok?s.fok:s.fko)+'</p></div></div><button class="btn-next" onclick="nextSc()">Continuar →</button>';
+  fb.style.display='block';fb.scrollIntoView({behavior:'smooth',block:'nearest'});
+}
+
+function nextSc(){cSc++;if(cSc>=SCENES.length){go('s-inf');renderTips();}else{renderSc();window.scrollTo(0,0);}}
+
+function renderTips(){
+  document.getElementById('tips-list').innerHTML=TIPS.map((t,i)=>'<div class="tip-row"><div class="tip-num">'+(i+1)+'</div><p class="tip-text">'+t+'</p></div>').join('');
+}
+
+function initQuiz(){cQ=0;qScore=0;renderQ();}
+
+function renderQ(){
+  const q=QZ[cQ];
+  document.getElementById('q-pbar').style.width=Math.round(72+((cQ+1)/QZ.length*28))+'%';
+  document.getElementById('q-cnt').textContent='P'+(cQ+1)+'/'+QZ.length;
+  document.getElementById('q-sc').textContent=qScore+' / '+cQ;
+  document.getElementById('q-txt').textContent=q.q;
+  const L=['A','B','C','D'];
+  document.getElementById('q-opts').innerHTML=q.opts.map((o,i)=>'<button class="q-opt" onclick="ansQ('+i+')"><span class="q-letter">'+L[i]+'</span><span class="q-text">'+o+'</span></button>').join('');
+  document.getElementById('q-fb').style.display='none';
+  document.getElementById('q-nxt').style.display='none';
+}
+
+function ansQ(idx){
+  const q=QZ[cQ];const ok=idx===q.ok;if(ok)qScore++;
+  document.querySelectorAll('.q-opt').forEach((b,i)=>{b.disabled=true;if(i===q.ok)b.classList.add('q-ok');else if(i===idx&&!ok)b.classList.add('q-ko');});
+  const fb=document.getElementById('q-fb');
+  fb.className='q-fb '+(ok?'q-fb-ok':'q-fb-ko');fb.style.display='block';
+  fb.textContent=(ok?'✓ Correcto. ':'✕ Incorrecto. ')+q.exp;
+  const nb=document.getElementById('q-nxt');nb.style.display='block';
+  nb.textContent=cQ<QZ.length-1?'Siguiente →':'Ver resultados →';
+}
+
+function nextQ(){cQ++;if(cQ>=QZ.length)showResult();else{renderQ();window.scrollTo(0,0);}}
+
+function showResult(){
+  go('s-res');
+  const pct=Math.round(qScore/QZ.length*100);
+  const stars=Math.ceil(pct/100*5);
+  document.getElementById('res-stars').innerHTML=Array.from({length:5},(_,i)=>'<span class="star '+(i<stars?'star-on':'star-off')+'">★</span>').join('');
+  let rank,rankClass,msg;
+  if(pct>=87){rank='CONDUCTOR EXPERTO SIRIUS';rankClass='rank-gold';msg='Demostraste un conocimiento sólido sobre seguridad vial laboral. Eres un ejemplo para el equipo de Sirius. Recuerda: cada decisión en la vía importa. Tu vida y la de tus compañeros dependen de ella.';}
+  else if(pct>=62){rank='CONDUCTOR SEGURO';rankClass='rank-silver';msg='Tienes buenas bases de seguridad vial, pero hay aspectos que reforzar. Repasa los temas donde tuviste dificultad antes de tu próximo desplazamiento a Sirius.';}
+  else{rank='EN ENTRENAMIENTO';rankClass='rank-bronze';msg='Te invitamos a revisar nuevamente los contenidos de esta capacitación. Tu seguridad y la de tus compañeros depende de estas decisiones. Puedes repetir cuantas veces quieras.';}
+  document.getElementById('res-pct').textContent=pct+'%';
+  document.getElementById('res-rank').textContent=rank;
+  document.getElementById('res-rank').className='res-rank '+rankClass;
+  document.getElementById('res-det').textContent=qScore+' de '+QZ.length+' preguntas correctas';
+  document.getElementById('res-msg').textContent=msg;
+  let n=0;const counter=setInterval(()=>{n+=2;if(n>pct)n=pct;document.getElementById('res-pct').textContent=n+'%';if(n>=pct)clearInterval(counter);},20);
+}
+
+</script>
+<script>
+// Precarga las fotos de las escenas para que aparezcan sin espera
+window.addEventListener('load',function(){['madrugada','lluvia','ganado','fatiga','accidente'].forEach(function(n){var i=new Image();i.src='img/vial/escena-'+n+'.webp';});});
+</script>
+</body>
+</html>

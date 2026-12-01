@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { airtableSGSSTConfig, getSGSSTUrl, getSGSSTHeaders } from "@/infrastructure/config/airtableSGSST";
+import { evaluacionInteractivaPorCodigo } from "@/lib/evaluaciones/interactivas";
 
 /**
  * GET /api/evaluaciones/plantilla/[id]
@@ -168,8 +169,8 @@ export async function GET(
     };
   });
 
-  // Shuffle if aleatorizar is set
-  const aleatorizar = !!(pf[pF.ALEATORIZAR]);
+  // Shuffle if aleatorizar is set. Las interactivas siguen el orden del quiz del HTML.
+  const aleatorizar = !!(pf[pF.ALEATORIZAR]) && !evaluacionInteractivaPorCodigo(pf[pF.CODIGO] as string);
   const preguntasFinal = aleatorizar
     ? [...preguntas].sort(() => Math.random() - 0.5)
     : preguntas;
@@ -197,5 +198,7 @@ function buildPlantilla(
     intentosPermitidos: Number(fields[pF.INTENTOS]) || 1,
     aleatorizar: !!(fields[pF.ALEATORIZAR]),
     mostrarRetro: !!(fields[pF.MOSTRAR_RETRO]),
+    // Ruta del HTML si la evaluación es una capacitación interactiva (ver lib/evaluaciones/interactivas.ts)
+    interactiva: evaluacionInteractivaPorCodigo(fields[pF.CODIGO] as string)?.archivo ?? null,
   };
 }

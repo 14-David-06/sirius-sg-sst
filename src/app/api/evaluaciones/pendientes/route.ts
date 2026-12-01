@@ -1,5 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { airtableSGSSTConfig, getSGSSTUrl, getSGSSTHeaders } from "@/infrastructure/config/airtableSGSST";
+import { evaluacionInteractivaPorCodigo } from "@/lib/evaluaciones/interactivas";
+
+/** Las capacitaciones interactivas llevan portada y resumen para su tarjeta. */
+function datosInteractiva(codigo: string | undefined) {
+  const def = evaluacionInteractivaPorCodigo(codigo);
+  return def
+    ? { interactiva: true, portada: def.portada, resumen: def.resumen }
+    : { interactiva: false };
+}
 
 /**
  * GET /api/evaluaciones/pendientes?idEmpleadoCore=X[&progCapId=Y]
@@ -210,6 +219,7 @@ export async function GET(request: NextRequest) {
         intentosRealizados,
         aprobada,
         disponible,
+        ...datosInteractiva(r.fields[pF.CODIGO] as string),
       };
     })
     .filter((e: { disponible: boolean; aprobada: boolean }) => e.disponible || e.aprobada);
