@@ -1,6 +1,7 @@
 // POST/PUT — Gestión de SOAT y Tecnomecánica
 import { NextRequest, NextResponse } from "next/server";
 import { airtableSGSSTConfig, getSGSSTUrl, getSGSSTHeaders } from "@/infrastructure/config/airtableSGSST";
+import { documentoDelTipo, obtenerDocumentosPorVehiculo } from "@/lib/vehicular/documentos";
 
 export async function POST(request: NextRequest) {
   try {
@@ -23,6 +24,15 @@ export async function POST(request: NextRequest) {
     const url = getSGSSTUrl(config.documentosVehicularesTableId);
     const headers = getSGSSTHeaders();
 
+    // Un vehículo tiene un solo SOAT y una sola Tecnomecánica: si ya existe, no se duplica.
+    const existentes = (await obtenerDocumentosPorVehiculo([vehiculoId])).get(vehiculoId) ?? [];
+    if (documentoDelTipo(existentes, tipoDocumento)) {
+      return NextResponse.json(
+        { error: `El vehículo ya tiene ${tipoDocumento} registrado. Recargue la página y edítelo.` },
+        { status: 409 },
+      );
+    }
+
     const payload = {
       fields: {
         [config.documentosVehicularesFields.VEHICULO_LINK]: [vehiculoId],
@@ -38,6 +48,7 @@ export async function POST(request: NextRequest) {
 
     const response = await fetch(url, { method: "POST", headers, body: JSON.stringify(payload) });
     if (!response.ok) {
+      console.error("Airtable rechazó la creación del documento vehicular:", response.status, await response.text());
       return NextResponse.json({ error: "Error al crear documento" }, { status: response.status });
     }
 
@@ -71,6 +82,7 @@ export async function PUT(request: NextRequest) {
 
     const response = await fetch(url, { method: "PATCH", headers, body: JSON.stringify({ fields }) });
     if (!response.ok) {
+      console.error("Airtable rechazó la actualización del documento vehicular:", response.status, await response.text());
       return NextResponse.json({ error: "Error al actualizar documento" }, { status: response.status });
     }
 

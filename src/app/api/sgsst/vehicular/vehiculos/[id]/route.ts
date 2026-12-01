@@ -7,6 +7,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { airtableSGSSTConfig, getSGSSTUrl, getSGSSTHeaders } from "@/infrastructure/config/airtableSGSST";
 import { airtableConfig } from "@/infrastructure/config/airtable";
+import { documentoDelTipo, obtenerDocumentosPorVehiculo } from "@/lib/vehicular/documentos";
 
 interface Params {
   params: Promise<{
@@ -96,29 +97,19 @@ export async function GET(request: NextRequest, context: Params) {
     const idPersonalCore = fields[vehConfig.vehiculosFields.ID_PERSONAL_CORE] || "";
 
     // 2. Obtener documentos (SOAT y Tecnomecánica)
-    const docUrl = getSGSSTUrl(vehConfig.documentosVehicularesTableId);
-    const filterFormula = `FIND('${vehiculoId}', {${vehConfig.documentosVehicularesFields.VEHICULO_LINK}}) > 0`;
-    const docResponse = await fetch(
-      `${docUrl}?returnFieldsByFieldId=true&filterByFormula=${encodeURIComponent(filterFormula)}`,
-      { headers }
-    );
-    const docData = docResponse.ok ? await docResponse.json() : { records: [] };
-    const documentos = docData.records || [];
+    const documentos = (await obtenerDocumentosPorVehiculo([vehiculoId])).get(vehiculoId) ?? [];
+    const F_DOC = vehConfig.documentosVehicularesFields;
 
     // Buscar SOAT
-    const soatDoc = documentos.find(
-      (d: any) => d.fields[vehConfig.documentosVehicularesFields.TIPO_DOCUMENTO] === "SOAT"
-    );
+    const soatDoc = documentoDelTipo(documentos, "SOAT");
     const soatId = soatDoc?.id || null;
-    const soatVencimiento = soatDoc?.fields[vehConfig.documentosVehicularesFields.FECHA_VENCIMIENTO] || null;
+    const soatVencimiento = (soatDoc?.fields[F_DOC.FECHA_VENCIMIENTO] as string | undefined) || null;
     const soatEstado = calcularEstado(soatVencimiento);
 
     // Buscar Tecnomecánica
-    const tecnoDoc = documentos.find(
-      (d: any) => d.fields[vehConfig.documentosVehicularesFields.TIPO_DOCUMENTO]?.includes("Tecno")
-    );
+    const tecnoDoc = documentoDelTipo(documentos, "Tecnomecánica");
     const tecnoId = tecnoDoc?.id || null;
-    const tecnoVencimiento = tecnoDoc?.fields[vehConfig.documentosVehicularesFields.FECHA_VENCIMIENTO] || null;
+    const tecnoVencimiento = (tecnoDoc?.fields[F_DOC.FECHA_VENCIMIENTO] as string | undefined) || null;
     const tecnoEstado = calcularEstado(tecnoVencimiento);
 
     // 3. Obtener licencia del colaborador

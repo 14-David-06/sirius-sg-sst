@@ -121,7 +121,8 @@ export default function VehiculoDetallePage({ params }: { params: Promise<{ id: 
       });
 
       if (!response.ok) {
-        throw new Error("Error al guardar documento");
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.error || "Error al guardar documento");
       }
 
       // Recargar datos
@@ -131,7 +132,7 @@ export default function VehiculoDetallePage({ params }: { params: Promise<{ id: 
       alert(`${tipo} actualizado exitosamente`);
     } catch (err) {
       console.error("Error guardando documento:", err);
-      alert("Error al guardar. Intente nuevamente.");
+      alert(err instanceof Error ? err.message : "Error al guardar. Intente nuevamente.");
     } finally {
       setGuardando(false);
     }
