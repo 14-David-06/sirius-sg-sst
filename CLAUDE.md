@@ -325,6 +325,28 @@ del quiz que comparten estos HTML (`QZ`, `cQ`, `ansQ`, `initQuiz`,
   cada vuelta es un intento nuevo
 - Ver `docs/modulos/evaluaciones/EVALUACIONES_INTERACTIVAS.md`
 
+**Inducciones: evaluación y enlace de firma (Dic 2026).** El enlace público
+`/inducciones/firma/[token]` lleva contenido → evaluación → constancia → firma.
+Antes, la evaluación se calificaba en el navegador, el GET siempre decía
+«disponible», y todo el avance vivía en la memoria de la pestaña. Por eso, si
+alguien aprobaba y cerraba la página o se le recargaba, cada enlace nuevo lo
+ponía a repetir la evaluación (pasó con IND-0009).
+
+- Las 26 preguntas y la calificación viven en `src/lib/inducciones/evaluacion.ts`.
+  El GET de `/api/inducciones/evaluacion` las sirve **sin la respuesta correcta**
+  (salvo en desarrollo, para los botones [TEST]). El POST recibe las respuestas
+  y **califica en el servidor**. Si ya está aprobada o firmada, responde 409
+- El resultado completo (puntaje, respuesta por pregunta, fecha, hora de inicio
+  y de fin) se guarda como JSON en `ind_registros.Detalle_Evaluacion`
+  (`AIRTABLE_IND_REG_DETALLE_EVALUACION`). Si falta la variable, el repositorio
+  no manda el campo y sigue guardando puntaje y estado
+- `token/[token]` devuelve `evaluacion { estado, puntaje, resultado }`. Si ya
+  está aprobada, la pantalla salta a la constancia con la fecha y las horas
+  guardadas. Las aprobadas antes de este cambio no tienen detalle: el PDF sale
+  sin la página de respuestas y la constancia toma la hora del momento
+- `generarDocumentoUnificado` usa el detalle guardado si la evaluación está
+  aprobada, no el que manda el cliente
+
 ### Módulos de Inspecciones (Completados)
 
 | Módulo | API | Dashboard | Estado | Detalles |

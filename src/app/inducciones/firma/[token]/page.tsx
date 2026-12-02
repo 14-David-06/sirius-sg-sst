@@ -309,7 +309,9 @@ function FirmarInduccionContent() {
           }));
         }
 
-        setStep("data");
+        // Solo desde "loading": una respuesta tardía (el efecto corre dos veces
+        // en desarrollo) no debe devolver al colaborador al inicio.
+        setStep((prev) => (prev === "loading" ? "data" : prev));
       } catch (err: unknown) {
         console.error("Error cargando inducción:", err);
         setError("Error al cargar los datos");
