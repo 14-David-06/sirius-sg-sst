@@ -333,6 +333,27 @@ del quiz que comparten estos HTML (`QZ`, `cQ`, `ansQ`, `initQuiz`,
 | **Inspecciones Equipos** | `/api/inspecciones-equipos` | `inspecciones-equipos` | ✅ | Equipos emergencia genérico |
 | **Inspecciones Áreas** | `/api/inspecciones-areas` | `inspecciones-areas` | ✅ | Categorías + criterios + acciones correctivas |
 
+**Borrador de la inspección de equipos en el servidor (Dic 2026).** El
+formulario de `/dashboard/inspecciones-equipos` se autoguarda (debounce 1,5 s)
+en `/api/inspecciones-equipos/borrador`: un JSON por usuario en S3
+(`borradores/inspecciones-equipos/<idEmpleado>.json`, lógica en
+`src/lib/inspecciones-equipos/borrador.ts`). Sobrevive a que se borren los
+datos de navegación y se puede continuar en otro equipo con la misma sesión.
+
+- `localStorage` queda como respaldo sin conexión; al cargar gana el más
+  reciente y el local se sube en el siguiente autoguardado
+- Las fotos se suben a S3 apenas se toman
+  (`inspeccion-equipos-evidencias/borradores/<idEmpleado>/`, vía
+  `borrador/foto`); el borrador solo guarda la key, y al finalizar esa misma
+  key se enlaza al detalle sin volver a subir nada
+- Guarda también los enlaces de firma remota, así el sondeo sigue tras recargar
+- Se cierra al guardar la inspección completa (o la última área), conservando
+  las fotos. Descartarlo (papelera, con confirmación) sí borra las fotos
+- Al ocultarse la página (cambio de app, cierre) se envía lo pendiente con
+  `keepalive`; sin conexión se reintenta al volver la red y cada 20 s
+- Un borrador por usuario y gana la última escritura: dos equipos editando a
+  la vez con la misma sesión se pisan
+
 ### Módulos de Inspecciones Específicas (Mar 2026 · API completada Ago 2026)
 
 Los cuatro tipos comparten la librería `src/lib/inspecciones-emergencia/`:

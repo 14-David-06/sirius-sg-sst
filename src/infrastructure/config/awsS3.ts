@@ -45,6 +45,8 @@ export const S3_FOLDERS = {
   INSPECCION_AREAS: "inspeccion-areas-evidencias",
   /** Fotos de evidencia de inspecciones de equipos de emergencia */
   INSPECCION_EQUIPOS: "inspeccion-equipos-evidencias",
+  /** Borradores de formularios en curso (JSON por usuario) */
+  BORRADORES: "borradores",
 } as const;
 
 // ══════════════════════════════════════════════════════════

@@ -24,6 +24,8 @@ export const airtableInduccionesConfig = {
     EVALUACION_ID: process.env.AIRTABLE_IND_REG_EVALUACION_ID!,
     PUNTAJE_EVALUACION: process.env.AIRTABLE_IND_REG_PUNTAJE_EVALUACION!,
     ESTADO_EVALUACION: process.env.AIRTABLE_IND_REG_ESTADO_EVALUACION!,
+    // JSON del resultado calificado en el servidor (ver lib/inducciones/evaluacion.ts)
+    DETALLE_EVALUACION: process.env.AIRTABLE_IND_REG_DETALLE_EVALUACION!,
     FIRMA_URL: process.env.AIRTABLE_IND_REG_FIRMA_URL!,
     CERTIFICADO_URL: process.env.AIRTABLE_IND_REG_CERTIFICADO_URL!,
     FECHA_EXPORTACION: process.env.AIRTABLE_IND_REG_FECHA_EXPORTACION!,

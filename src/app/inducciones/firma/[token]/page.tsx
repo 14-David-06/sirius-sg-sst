@@ -162,6 +162,11 @@ interface InduccionFirmaData {
   fechaRealizacion: string;
   responsableSST?: string;
   fechaIngreso?: string; // De tabla Personal (Nómina)
+  evaluacion?: {
+    estado: string;
+    puntaje: number | null;
+    resultado: ResultadoEvaluacion | null; // Detalle guardado al aprobar
+  };
 }
 
 // ══════════════════════════════════════════════════════════
@@ -177,6 +182,8 @@ function FirmarInduccionContent() {
   const [loading, setLoading] = useState(false);
   const [puntajeEvaluacion, setPuntajeEvaluacion] = useState<number | null>(null);
   const [evaluacionResultado, setEvaluacionResultado] = useState<ResultadoEvaluacion | null>(null);
+  // Aprobada en esta visita o en una anterior: el enlace ya no vuelve a la evaluación
+  const [evaluacionAprobada, setEvaluacionAprobada] = useState(false);
 
   // Helper: Obtener fecha/hora actual en zona horaria de Bogotá
   const getFechaBogota = (): string => {
@@ -285,6 +292,22 @@ function FirmarInduccionContent() {
           ...prev,
           responsableSST: prev.responsableSST || data.data.responsableSST || "",
         }));
+
+        // Ya aprobó en una visita anterior: la constancia toma la fecha y las
+        // horas de ese momento (si se guardaron) y se salta la evaluación.
+        const evaluacion = (data.data as InduccionFirmaData).evaluacion;
+        if (evaluacion?.estado === "Aprobada") {
+          const resultado = evaluacion.resultado;
+          setEvaluacionAprobada(true);
+          setPuntajeEvaluacion(resultado?.puntaje ?? evaluacion.puntaje);
+          if (resultado) setEvaluacionResultado(resultado);
+          setConstanciaData((prev) => ({
+            ...prev,
+            fechaRealizacion: resultado?.fecha || prev.fechaRealizacion,
+            horaInicio: resultado?.horaInicio || prev.horaInicio,
+            horaFin: resultado?.horaFin || "",
+          }));
+        }
 
         setStep("data");
       } catch (err: unknown) {
@@ -672,7 +695,7 @@ function FirmarInduccionContent() {
           <div className="flex items-center gap-3 pb-8">
             <button
               type="button"
-              onClick={() => setStep("evaluacion")}
+              onClick={() => setStep("data")}
               className="px-6 py-3 rounded-xl bg-white/10 hover:bg-white/20 text-white font-medium transition-colors"
             >
               ← Volver
@@ -840,19 +863,47 @@ function FirmarInduccionContent() {
             </div>
           </div>
 
-          {/* Botón para iniciar inducción */}
-          <button
-            onClick={() => setStep("contenido")}
-            className="w-full py-3 rounded-xl bg-gradient-to-r from-purple-500 to-blue-600 text-white font-semibold shadow-lg hover:shadow-xl transition-all"
-          >
-            <div className="flex items-center justify-center gap-2">
-              <GraduationCap className="w-5 h-5" />
-              Iniciar {induccion.tipo}
-            </div>
-          </button>
-          <p className="text-sm text-slate-400 text-center mt-2">
-            Revisa el contenido, luego presenta la evaluación y firma
-          </p>
+          {evaluacionAprobada ? (
+            <>
+              {/* Evaluación ya aprobada: solo falta constancia y firma */}
+              <div className="flex items-start gap-3 bg-emerald-500/10 border border-emerald-500/20 rounded-xl p-4">
+                <CheckCircle className="w-5 h-5 text-emerald-400 mt-0.5 flex-shrink-0" />
+                <p className="text-emerald-200 text-sm">
+                  Ya aprobaste la evaluación{puntajeEvaluacion ? ` con ${puntajeEvaluacion}%` : ""}. Solo falta
+                  completar la constancia y firmar.
+                </p>
+              </div>
+              <button
+                onClick={() => {
+                  // Sin hora de fin guardada, se toma la de ahora para no bloquear la constancia
+                  setConstanciaData((prev) => ({ ...prev, horaFin: prev.horaFin || getHoraBogota() }));
+                  setStep("constancia");
+                }}
+                className="w-full py-3 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 text-white font-semibold shadow-lg hover:shadow-xl transition-all"
+              >
+                <div className="flex items-center justify-center gap-2">
+                  <PenTool className="w-5 h-5" />
+                  Continuar a la firma
+                </div>
+              </button>
+            </>
+          ) : (
+            <>
+              {/* Botón para iniciar inducción */}
+              <button
+                onClick={() => setStep("contenido")}
+                className="w-full py-3 rounded-xl bg-gradient-to-r from-purple-500 to-blue-600 text-white font-semibold shadow-lg hover:shadow-xl transition-all"
+              >
+                <div className="flex items-center justify-center gap-2">
+                  <GraduationCap className="w-5 h-5" />
+                  Iniciar {induccion.tipo}
+                </div>
+              </button>
+              <p className="text-sm text-slate-400 text-center mt-2">
+                Revisa el contenido, luego presenta la evaluación y firma
+              </p>
+            </>
+          )}
           </div>
         </div>
       </InduccionesBackdrop>
@@ -1061,15 +1112,17 @@ function FirmarInduccionContent() {
               nombreEmpleado={induccion.nombreEmpleado}
               numeroDocumento={induccion.numeroDocumento}
               cargo={induccion.cargo}
+              horaInicio={constanciaData.horaInicio}
               onAprobada={(puntaje, resultado) => {
                 setPuntajeEvaluacion(puntaje);
+                setEvaluacionAprobada(true);
                 if (resultado) setEvaluacionResultado(resultado);
 
-                // Capturar hora fin automáticamente al terminar la evaluación
-                const horaFinActual = getHoraBogota();
+                // Hora fin = la que registró el servidor al calificar (misma que queda guardada)
                 setConstanciaData((prev) => ({
                   ...prev,
-                  horaFin: horaFinActual,
+                  fechaRealizacion: resultado?.fecha || prev.fechaRealizacion,
+                  horaFin: resultado?.horaFin || getHoraBogota(),
                 }));
 
                 setStep("constancia"); // Cambiar a constancia primero

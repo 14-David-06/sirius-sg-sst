@@ -225,6 +225,17 @@ export class AirtableInduccionesRepository {
     if (dto.evaluacionId !== undefined) fields[RF.EVALUACION_ID] = dto.evaluacionId;
     if (dto.puntajeEvaluacion !== undefined) fields[RF.PUNTAJE_EVALUACION] = dto.puntajeEvaluacion;
     if (dto.estadoEvaluacion) fields[RF.ESTADO_EVALUACION] = dto.estadoEvaluacion;
+    if (dto.detalleEvaluacion !== undefined) {
+      // Sin la variable el campo sería la clave "undefined" y Airtable
+      // rechazaría el PATCH entero (puntaje y estado incluidos).
+      if (RF.DETALLE_EVALUACION) {
+        fields[RF.DETALLE_EVALUACION] = dto.detalleEvaluacion;
+      } else {
+        console.warn(
+          "[actualizarRegistro] Falta AIRTABLE_IND_REG_DETALLE_EVALUACION: el detalle de la evaluación no se guarda"
+        );
+      }
+    }
     if (dto.firmaUrl !== undefined) fields[RF.FIRMA_URL] = dto.firmaUrl;
     if (dto.certificadoUrl !== undefined) fields[RF.CERTIFICADO_URL] = dto.certificadoUrl;
     if (dto.fechaExportacion !== undefined) fields[RF.FECHA_EXPORTACION] = dto.fechaExportacion;
@@ -731,6 +742,7 @@ export class AirtableInduccionesRepository {
       evaluacionId: f["Evaluacion_ID"] || f[RF.EVALUACION_ID] || null,
       puntajeEvaluacion: f["Puntaje_Evaluacion"] || f[RF.PUNTAJE_EVALUACION] || null,
       estadoEvaluacion: f["Estado_Evaluacion"] || f[RF.ESTADO_EVALUACION] || "Pendiente",
+      detalleEvaluacion: f["Detalle_Evaluacion"] || (RF.DETALLE_EVALUACION && f[RF.DETALLE_EVALUACION]) || null,
       firmaUrl: f["Firma_URL"] || f[RF.FIRMA_URL] || null,
       certificadoUrl: f["Certificado_URL"] || f[RF.CERTIFICADO_URL] || null,
       fechaExportacion: f["Fecha_Exportacion"] || f[RF.FECHA_EXPORTACION] || null,

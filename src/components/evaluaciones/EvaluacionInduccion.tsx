@@ -13,6 +13,10 @@ import {
   AlertCircle,
   Check,
 } from "lucide-react";
+import type {
+  RespuestaDetalleInduccion,
+  ResultadoEvaluacionInduccion,
+} from "@/lib/inducciones/evaluacion";
 
 // ── Types ────────────────────────────────────────────────
 
@@ -25,8 +29,9 @@ interface Pregunta {
   texto: string;
   tipo: string;
   opciones: string[];
-  respuestaCorrecta: string;
-  explicacion: string;
+  // Solo llegan en desarrollo (botones [TEST]); la calificación es del servidor
+  respuestaCorrecta?: string;
+  explicacion?: string;
 }
 
 interface PlantillaDetail {
@@ -40,24 +45,10 @@ interface PlantillaDetail {
 }
 
 // Detalle de cada respuesta del usuario (para el PDF unificado)
-export interface RespuestaDetalle {
-  orden: number;
-  pregunta: string;
-  opciones: string[];
-  respuestaUsuario: string;
-  respuestaCorrecta: string;
-  esCorrecta: boolean;
-  puntajeAsignado: number;
-  puntajeObtenido: number;
-}
+export type RespuestaDetalle = RespuestaDetalleInduccion;
 
-export interface ResultadoEvaluacion {
-  puntaje: number;
-  puntajeObtenido: number;
-  puntajeMaximo: number;
-  aprobada: boolean;
-  detalle: RespuestaDetalle[];
-}
+// Resultado calificado por el servidor (con fecha y horas en Bogotá)
+export type ResultadoEvaluacion = ResultadoEvaluacionInduccion;
 
 // ── Props ────────────────────────────────────────────────
 
@@ -67,8 +58,20 @@ interface EvaluacionInduccionProps {
   nombreEmpleado: string;
   numeroDocumento: string;
   cargo?: string;
+  /** HH:MM en que empezó la inducción; sin ella se toma la hora en que abre la evaluación. */
+  horaInicio?: string;
   onAprobada: (puntaje: number, resultado?: ResultadoEvaluacion) => void;
   onReprobada: (resultado?: ResultadoEvaluacion) => void;
+}
+
+/** HH:MM (24 h) actual en Bogotá. */
+function horaBogota(): string {
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone: "America/Bogota",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(new Date());
 }
 
 // ════════════════════════════════════════════════════════
@@ -81,12 +84,14 @@ export default function EvaluacionInduccion({
   nombreEmpleado,
   numeroDocumento,
   cargo = "",
+  horaInicio,
   onAprobada,
   onReprobada,
 }: EvaluacionInduccionProps) {
   const draftKey = `sirius-induccion-eval-draft:${induccionId}:${idEmpleadoCore}`;
-  type Screen = "loading" | "tomando" | "resultado" | "error";
+  type Screen = "loading" | "tomando" | "resultado" | "yaAprobada" | "error";
   const [screen, setScreen] = useState<Screen>("loading");
+  const [horaApertura] = useState(horaBogota);
   const [errorMsg, setErrorMsg] = useState("");
   const [plantilla, setPlantilla] = useState<PlantillaDetail | null>(null);
   const [preguntas, setPreguntas] = useState<Pregunta[]>([]);
@@ -133,11 +138,17 @@ export default function EvaluacionInduccion({
         if (!json.success) throw new Error(json.message);
 
         const pend = json.pendientes?.[0];
-        if (!pend || !pend.disponible) {
-          throw new Error("No hay evaluación disponible o ya fue aprobada");
+        setPlantilla(json.plantilla);
+
+        if (pend?.aprobada) {
+          setPorcentaje(typeof pend.puntaje === "number" ? pend.puntaje : 0);
+          setScreen("yaAprobada");
+          return;
         }
 
-        setPlantilla(json.plantilla);
+        if (!pend || !pend.disponible) {
+          throw new Error("No hay evaluación disponible");
+        }
         setPreguntas(json.preguntas);
 
         // Start timer if applicable
@@ -226,7 +237,7 @@ export default function EvaluacionInduccion({
   const handleAutoComplete = () => {
     const newAnswers = new Map<string, string>();
     preguntas.forEach((p) => {
-      newAnswers.set(p.ppId, p.respuestaCorrecta);
+      newAnswers.set(p.ppId, p.respuestaCorrecta ?? "");
     });
     setAnswers(newAnswers);
   };
@@ -236,7 +247,7 @@ export default function EvaluacionInduccion({
     // Calcular todas las respuestas correctas
     const allAnswers = new Map<string, string>();
     preguntas.forEach((p) => {
-      allAnswers.set(p.ppId, p.respuestaCorrecta);
+      allAnswers.set(p.ppId, p.respuestaCorrecta ?? "");
     });
 
     // Actualizar estado para que se vea en la UI
@@ -252,88 +263,37 @@ export default function EvaluacionInduccion({
     setSubmitting(true);
 
     try {
-      // Calcular puntaje
-      let puntaje = 0;
-      let max = 0;
-      const detalle: RespuestaDetalle[] = [];
-
-      preguntas.forEach((p) => {
-        max += p.puntajeAsignado;
-        const respuesta = answersToSubmit.get(p.ppId);
-
-        let esCorrecta = false;
-
-        if (respuesta) {
-          // Para selección múltiple, comparar arrays
-          if (p.tipo === "Selección Múltiple") {
-            const respuestaArray = respuesta.split("|").sort();
-            const correctaArray = p.respuestaCorrecta.split("|").sort();
-            if (JSON.stringify(respuestaArray) === JSON.stringify(correctaArray)) {
-              esCorrecta = true;
-            }
-          } else {
-            // Para selección única, comparar strings
-            if (respuesta.trim() === p.respuestaCorrecta.trim()) {
-              esCorrecta = true;
-            }
-          }
-        }
-
-        if (esCorrecta) {
-          puntaje += p.puntajeAsignado;
-        }
-
-        detalle.push({
-          orden: p.orden,
-          pregunta: p.texto,
-          opciones: p.opciones,
-          respuestaUsuario: respuesta ? respuesta.split("|").join(", ") : "Sin responder",
-          respuestaCorrecta: p.respuestaCorrecta.split("|").join(", "),
-          esCorrecta,
-          puntajeAsignado: p.puntajeAsignado,
-          puntajeObtenido: esCorrecta ? p.puntajeAsignado : 0,
-        });
-      });
-
-      const porc = max > 0 ? Math.round((puntaje / max) * 100) : 0;
-      const aprobadaResult = porc >= (plantilla?.puntajeMinimo || 70);
-
-      setPuntajeObtenido(puntaje);
-      setPuntajeMaximo(max);
-      setPorcentaje(porc);
-      setAprobada(aprobadaResult);
-
-      const resultado: ResultadoEvaluacion = {
-        puntaje: porc,
-        puntajeObtenido: puntaje,
-        puntajeMaximo: max,
-        aprobada: aprobadaResult,
-        detalle,
-      };
-
+      // El servidor califica y guarda el detalle: aquí solo viajan las respuestas
       const res = await fetch("/api/inducciones/evaluacion", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           induccionId,
           idEmpleadoCore,
-          puntajeEvaluacion: porc,
-          estadoEvaluacion: aprobadaResult ? "Aprobada" : "No_Presentada",
+          respuestas: Object.fromEntries(answersToSubmit),
+          horaInicio: horaInicio || horaApertura,
         }),
       });
 
       const data = await res.json();
 
-      if (!data.success) {
+      if (!data.success || !data.data) {
         throw new Error(data.message || "Error al guardar resultado de evaluación");
       }
+
+      const resultado = data.data as ResultadoEvaluacion;
+
+      setPuntajeObtenido(resultado.puntajeObtenido);
+      setPuntajeMaximo(resultado.puntajeMaximo);
+      setPorcentaje(resultado.puntaje);
+      setAprobada(resultado.aprobada);
 
       setScreen("resultado");
       clearDraft();
 
       // Llamar callback según resultado
-      if (aprobadaResult) {
-        setTimeout(() => onAprobada(porc, resultado), 2000);
+      if (resultado.aprobada) {
+        setTimeout(() => onAprobada(resultado.puntaje, resultado), 2000);
       } else {
         setTimeout(() => onReprobada(resultado), 2000);
       }
@@ -370,6 +330,21 @@ export default function EvaluacionInduccion({
         </div>
         <p className="text-white font-semibold text-lg">Error</p>
         <p className="text-slate-400 text-center">{errorMsg}</p>
+      </div>
+    );
+  }
+
+  // ── Render: Ya aprobada (no se vuelve a presentar) ─────────
+  if (screen === "yaAprobada") {
+    return (
+      <div className="flex flex-col items-center justify-center py-12 space-y-4">
+        <div className="w-16 h-16 rounded-full bg-emerald-500/20 flex items-center justify-center">
+          <CheckCircle className="w-8 h-8 text-emerald-400" />
+        </div>
+        <p className="text-white font-semibold text-lg">Evaluación ya aprobada</p>
+        <p className="text-slate-400 text-center">
+          {nombreEmpleado} aprobó esta evaluación{porcentaje > 0 ? ` con ${porcentaje}%` : ""}. No hay que presentarla de nuevo.
+        </p>
       </div>
     );
   }

@@ -33,6 +33,8 @@ import {
   RefreshCw,
   Clock,
   Camera,
+  Cloud,
+  CloudOff,
 } from "lucide-react";
 import { useSession } from "@/presentation/context/SessionContext";
 import { guardarEnGaleria } from "@/shared/utils";
@@ -283,10 +285,21 @@ const ESTADO_ELEMENTO_COLORS: Record<string, { bg: string; text: string; border:
 };
 
 // ══════════════════════════════════════════════════════════
-// Borrador persistente (localStorage)
+// Borrador persistente
+//
+// La fuente de verdad es el servidor (/api/inspecciones-equipos/borrador, un
+// JSON por usuario en S3): sobrevive a que se borren los datos de navegación
+// o a que la inspección se continúe en otro equipo. localStorage queda como
+// respaldo para cuando no hay conexión; al cargar gana el más reciente.
+// Las fotos se suben a S3 apenas se toman y el borrador solo guarda su key.
 // ══════════════════════════════════════════════════════════
 const BORRADOR_KEY = "inspeccion_equipos_borrador";
-const BORRADOR_VERSION = 1;
+const BORRADOR_VERSION = 2;
+const API_BORRADOR = "/api/inspecciones-equipos/borrador";
+/** fetch con keepalive no admite cuerpos de más de 64 KB */
+const LIMITE_KEEPALIVE = 60_000;
+
+type EstadoNube = "inactivo" | "guardando" | "guardado" | "sin-conexion";
 
 type InspeccionDataGuardada = {
   criteriosComunes: CriteriosComunes;
@@ -302,8 +315,16 @@ type InspeccionDataGuardada = {
   observaciones: string;
 };
 
+/** Foto de la versión 1 del borrador (base64 en localStorage). Solo se lee para migrarla. */
 interface FotoGuardada {
   dataUrl: string;
+  name: string;
+  type: string;
+}
+
+/** Foto ya subida a S3 (carpeta del borrador del usuario). */
+interface FotoBorrador {
+  key: string;
   name: string;
   type: string;
 }
@@ -318,35 +339,120 @@ interface BorradorData {
   firmaSST: FirmaGlobal;
   firmaCOPASST: FirmaGlobal;
   areasGuardadas: string[];
+  fotos?: Record<string, FotoBorrador>;
+  enlacesFirma?: Record<string, string>;
+  firmasRemotas?: Record<string, boolean>;
+  /** Solo versión 1 */
   fotosBase64?: Record<string, FotoGuardada>;
 }
 
-function leerBorrador(): BorradorData | null {
+function leerBorradorLocal(): BorradorData | null {
   try {
     const raw = localStorage.getItem(BORRADOR_KEY);
     if (!raw) return null;
     const data = JSON.parse(raw) as BorradorData;
-    if (data.version !== BORRADOR_VERSION) return null;
+    if (data.version !== 1 && data.version !== BORRADOR_VERSION) return null;
     return data;
   } catch {
     return null;
   }
 }
 
-function guardarBorrador(data: BorradorData): void {
+function guardarBorradorLocal(data: BorradorData): void {
   try {
     localStorage.setItem(BORRADOR_KEY, JSON.stringify(data));
   } catch {
-    // Cuota de localStorage excedida — ignorar silenciosamente
+    // Cuota excedida: el servidor sigue siendo la copia que cuenta
   }
 }
 
-function eliminarBorrador(): void {
+function eliminarBorradorLocal(): void {
   try {
     localStorage.removeItem(BORRADOR_KEY);
   } catch {
     // ignorar
   }
+}
+
+/** null = no se pudo consultar (sin conexión o error del servidor). */
+async function leerBorradorServidor(): Promise<{
+  data: BorradorData | null;
+  fotosUrl: Record<string, string>;
+} | null> {
+  try {
+    const res = await fetch(API_BORRADOR, { cache: "no-store" });
+    if (!res.ok) return null;
+    const json = await res.json();
+    if (!json.success) return null;
+    const data = json.data as BorradorData | null;
+    if (data && data.version !== BORRADOR_VERSION) return { data: null, fotosUrl: {} };
+    return { data, fotosUrl: json.fotosUrl ?? {} };
+  } catch {
+    return null;
+  }
+}
+
+async function guardarBorradorServidor(data: BorradorData, keepalive = false): Promise<boolean> {
+  try {
+    const body = JSON.stringify(data);
+    const res = await fetch(API_BORRADOR, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body,
+      keepalive: keepalive && body.length < LIMITE_KEEPALIVE,
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function eliminarBorradorServidor(conservarFotos: boolean): Promise<boolean> {
+  const url = conservarFotos ? `${API_BORRADOR}?fotos=conservar` : API_BORRADOR;
+  for (let intento = 0; intento < 3; intento++) {
+    try {
+      const res = await fetch(url, { method: "DELETE" });
+      if (res.ok) return true;
+    } catch {
+      // reintentar
+    }
+    await new Promise((r) => setTimeout(r, 1000 * (intento + 1)));
+  }
+  return false;
+}
+
+/** Sube una foto a la carpeta del borrador. Devuelve null si no hay conexión. */
+async function subirFotoBorradorS3(equipoId: string, file: File): Promise<FotoBorrador | null> {
+  try {
+    const type = file.type || "image/jpeg";
+    const presign = await fetch(`${API_BORRADOR}/foto`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ equipoId, type }),
+    });
+    const pd = await presign.json();
+    if (!pd.success) return null;
+    const put = await fetch(pd.uploadUrl, { method: "PUT", body: file, headers: { "Content-Type": type } });
+    if (!put.ok) return null;
+    return { key: pd.key, name: file.name, type };
+  } catch {
+    return null;
+  }
+}
+
+function borrarFotoBorradorS3(key: string): void {
+  fetch(`${API_BORRADOR}/foto`, {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ key }),
+  }).catch(() => {
+    // Huérfana en S3: no afecta la inspección
+  });
+}
+
+/** Contenido del borrador sin la marca de tiempo, para no guardar lo mismo dos veces. */
+function contenidoBorrador(data: BorradorData): string {
+  return JSON.stringify({ ...data, savedAt: "" });
 }
 
 // ══════════════════════════════════════════════════════════
@@ -698,11 +804,16 @@ export default function InspeccionEquiposPage() {
   const [inspector, setInspector] = useState("");
   const [inspecciones, setInspecciones] = useState<InspeccionEquipo[]>([]);
 
-  // Fotos de evidencia por equipo (equipoId → File)
+  // Fotos de evidencia por equipo (equipoId → File), tomadas en esta sesión
   const [fotosEquipo, setFotosEquipo] = useState<Record<string, File>>({});
   const [fotosPreviewEquipo, setFotosPreviewEquipo] = useState<Record<string, string>>({});
-  // Versión base64 de las fotos para persistencia en borrador
-  const [fotosBase64, setFotosBase64] = useState<Record<string, FotoGuardada>>({});
+  // Fotos ya subidas a S3: son las que guarda el borrador
+  const [fotosBorrador, setFotosBorrador] = useState<Record<string, FotoBorrador>>({});
+  const fotosEquipoRef = useRef<Record<string, File>>({});
+  const subiendoFotosRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    fotosEquipoRef.current = fotosEquipo;
+  }, [fotosEquipo]);
 
   // Equipos
   const [loading, setLoading] = useState(true);
@@ -770,6 +881,15 @@ export default function InspeccionEquiposPage() {
   const cargaInicialLista = useRef(false); // true tras la primera carga de equipos
   const [borradorGuardadoEn, setBorradorGuardadoEn] = useState<Date | null>(null);
   const borradorTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [estadoNube, setEstadoNube] = useState<EstadoNube>("inactivo");
+  /** Última versión del borrador que aún no ha confirmado el servidor */
+  const borradorPendienteRef = useRef<BorradorData | null>(null);
+  const ultimoContenidoRef = useRef<string | null>(null);
+  const envioEnCursoRef = useRef<Promise<void> | null>(null);
+  /** Tras guardar la inspección completa ya no se autoguarda nada */
+  const finalizadaRef = useRef(false);
+  const [inspeccionFinalizada, setInspeccionFinalizada] = useState(false);
+  const [reintento, setReintento] = useState(0);
 
   // Responsables SST (miembros del comité COPASST + Responsables SG-SST)
   const [responsablesSST, setResponsablesSST] = useState<{ id: string; nombre: string; cedula: string; cargo: string }[]>([]);
@@ -829,31 +949,32 @@ export default function InspeccionEquiposPage() {
     }
   }, [todosLosEmpleados.length, cargandoEmpleados]);
 
-  // Cargar equipos al iniciar
-  const fetchEquipos = useCallback(async () => {
-    setLoading(true);
+  // Catálogo de equipos, con las categorías sin tildes (como en Airtable)
+  const cargarCatalogo = useCallback(async (): Promise<EquipoItem[] | null> => {
     try {
       const res = await fetch("/api/equipos-emergencia");
       const json = await res.json();
-      if (json.success && json.data) {
-        // Normalizar categorías: el catálogo usa tildes, pero necesitamos sin tildes
-        const CATEGORIA_NORMALIZE: Record<string, string> = {
-          "Botiquín": "Botiquin",
-          "Botiquin": "Botiquin",
-        };
-        
-        const equipos: EquipoItem[] = json.data.map((e: EquipoItem) => ({
-          ...e,
-          categoria: CATEGORIA_NORMALIZE[e.categoria] || e.categoria,
-        }));
-        const inspeccionesIniciales = equipos.map(createEmptyInspeccion);
+      if (!json.success || !json.data) return null;
+      const CATEGORIA_NORMALIZE: Record<string, string> = {
+        "Botiquín": "Botiquin",
+        "Botiquin": "Botiquin",
+      };
+      return json.data.map((e: EquipoItem) => ({
+        ...e,
+        categoria: CATEGORIA_NORMALIZE[e.categoria] || e.categoria,
+      }));
+    } catch {
+      return null;
+    }
+  }, []);
 
-        // Restaurar borrador si existe
-        const borrador = leerBorrador();
-        if (borrador) {
-          // Aplicar datos guardados sobre las inspecciones iniciales
-          const inspeccionesConBorrador = inspeccionesIniciales.map((insp) => {
-            const guardado = borrador.inspeccionesData[insp.equipoId];
+  // Arma el formulario sobre el catálogo con los datos de un borrador (o vacío)
+  const aplicarFormulario = useCallback((equipos: EquipoItem[], borrador: BorradorData | null) => {
+    const inspeccionesIniciales = equipos.map(createEmptyInspeccion);
+    setInspecciones(
+      borrador
+        ? inspeccionesIniciales.map((insp) => {
+            const guardado = borrador.inspeccionesData?.[insp.equipoId];
             if (!guardado) return insp;
             return {
               ...insp,
@@ -869,79 +990,100 @@ export default function InspeccionEquiposPage() {
               fechaVencimiento: guardado.fechaVencimiento,
               observaciones: guardado.observaciones,
             };
-          });
-          setInspecciones(inspeccionesConBorrador);
-          if (borrador.fechaInspeccion) setFechaInspeccion(borrador.fechaInspeccion);
-          if (borrador.inspector) setInspector(borrador.inspector);
-          if (borrador.areasGuardadas?.length) {
-            setAreasGuardadas(new Set(borrador.areasGuardadas));
-          }
-        } else {
-          setInspecciones(inspeccionesIniciales);
-        }
+          })
+        : inspeccionesIniciales
+    );
 
-        // Extraer áreas únicas
-        const areasUnicas = [...new Set(equipos.map((e) => e.area))].filter(Boolean).sort();
-        setAreas(areasUnicas);
+    const areasUnicas = [...new Set(equipos.map((e) => e.area))].filter(Boolean).sort();
+    setAreas(areasUnicas);
+    setExpandedAreas((prev) =>
+      Object.fromEntries(areasUnicas.map((a) => [a, prev[a] ?? true]))
+    );
+    setFirmasAreas(
+      areasUnicas.map(
+        (a) =>
+          borrador?.firmasAreas?.find((f) => f.area === a) ??
+          { area: a, nombre: "", cedula: "", cargo: "", firma: null }
+      )
+    );
 
-        // Expandir todas las áreas por defecto
-        const expanded: Record<string, boolean> = {};
-        areasUnicas.forEach((a) => (expanded[a] = true));
-        setExpandedAreas(expanded);
-
-        // Inicializar firmas por área (restaurando desde borrador si hay)
-        const firmasInit: FirmaArea[] = areasUnicas.map((a) => {
-          const firmaGuardada = borrador?.firmasAreas?.find((f) => f.area === a);
-          return firmaGuardada ?? { area: a, nombre: "", cedula: "", cargo: "", firma: null };
-        });
-        setFirmasAreas(firmasInit);
-
-        // Restaurar firmas globales desde borrador
-        if (borrador?.firmaSST) setFirmaSST(borrador.firmaSST);
-        if (borrador?.firmaCOPASST) setFirmaCOPASST(borrador.firmaCOPASST);
-
-        // Restaurar fotos desde borrador
-        if (borrador?.fotosBase64 && Object.keys(borrador.fotosBase64).length > 0) {
-          // Usar los dataUrls directamente como preview (son válidos en <img src>)
-          setFotosPreviewEquipo(
-            Object.fromEntries(
-              Object.entries(borrador.fotosBase64).map(([id, f]) => [id, f.dataUrl])
-            )
-          );
-          // Reconstruir File objects desde base64 para poder subirlos a S3
-          const fileEntries = await Promise.all(
-            Object.entries(borrador.fotosBase64).map(async ([id, f]) => {
-              try {
-                const resp = await fetch(f.dataUrl);
-                const blob = await resp.blob();
-                const file = new File([blob], f.name, { type: f.type });
-                return [id, file] as [string, File];
-              } catch {
-                return null;
-              }
-            })
-          );
-          const filesMap: Record<string, File> = {};
-          fileEntries.forEach((entry) => { if (entry) filesMap[entry[0]] = entry[1]; });
-          setFotosEquipo(filesMap);
-          setFotosBase64(borrador.fotosBase64);
-        }
-
-        // Marcar carga inicial como lista para habilitar el guardado automático
-        cargaInicialLista.current = true;
-        if (borrador) setBorradorGuardadoEn(new Date(borrador.savedAt));
-      }
-    } catch {
-      console.error("Error cargando equipos");
-      setErrorMessage("Error al cargar los equipos de emergencia");
-    } finally {
-      setLoading(false);
-    }
+    setFechaInspeccion(borrador?.fechaInspeccion || formatDate(new Date()));
+    setInspector(borrador?.inspector ?? "");
+    setAreasGuardadas(new Set(borrador?.areasGuardadas ?? []));
+    setFirmaSST(borrador?.firmaSST ?? { tipo: "SST", nombre: "", cedula: "", cargo: "", firma: null });
+    setFirmaCOPASST(
+      borrador?.firmaCOPASST ?? { tipo: "COPASST", nombre: "", cedula: "", cargo: "", firma: null }
+    );
+    setEnlacesFirma(borrador?.enlacesFirma ?? {});
+    setFirmasRemotas(borrador?.firmasRemotas ?? {});
   }, []);
 
+  // Carga inicial: catálogo + borrador (servidor o local, el más reciente)
   useEffect(() => {
-    fetchEquipos();
-  }, [fetchEquipos]);
+    let cancelado = false;
+    (async () => {
+      setLoading(true);
+      const [equipos, remoto] = await Promise.all([cargarCatalogo(), leerBorradorServidor()]);
+      if (cancelado) return;
+      if (!equipos) {
+        setErrorMessage("Error al cargar los equipos de emergencia");
+        setLoading(false);
+        return;
+      }
+
+      const local = leerBorradorLocal();
+      const enServidor = remoto?.data ?? null;
+      // Un borrador local más nuevo es trabajo hecho sin conexión: se sube en
+      // el primer autoguardado
+      const usarLocal =
+        !!local && (!enServidor || new Date(local.savedAt) > new Date(enServidor.savedAt));
+      const borrador = usarLocal ? local : enServidor;
+
+      aplicarFormulario(equipos, borrador);
+
+      const fotos = borrador?.fotos ?? {};
+      setFotosBorrador(fotos);
+      const previews: Record<string, string> = {};
+      for (const [equipoId, foto] of Object.entries(fotos)) {
+        // La URL firmada solo sirve si el servidor tiene esa misma foto
+        if (enServidor?.fotos?.[equipoId]?.key === foto.key && remoto?.fotosUrl[equipoId]) {
+          previews[equipoId] = remoto.fotosUrl[equipoId];
+        }
+      }
+
+      if (borrador) setBorradorGuardadoEn(new Date(borrador.savedAt));
+      setEstadoNube(remoto ? (borrador && !usarLocal ? "guardado" : "inactivo") : "sin-conexion");
+      cargaInicialLista.current = true;
+      setLoading(false);
+
+      // Borrador de la versión 1: fotos en base64 dentro de localStorage. Se
+      // reconstruyen como archivos y el efecto de fotos pendientes las sube
+      if (borrador?.fotosBase64 && Object.keys(borrador.fotosBase64).length > 0) {
+        const entradas = await Promise.all(
+          Object.entries(borrador.fotosBase64).map(async ([equipoId, f]) => {
+            try {
+              const blob = await (await fetch(f.dataUrl)).blob();
+              return [equipoId, new File([blob], f.name, { type: f.type }), f.dataUrl] as const;
+            } catch {
+              return null;
+            }
+          })
+        );
+        if (cancelado) return;
+        const archivos: Record<string, File> = {};
+        for (const entrada of entradas) {
+          if (!entrada) continue;
+          archivos[entrada[0]] = entrada[1];
+          previews[entrada[0]] = entrada[2];
+        }
+        setFotosEquipo(archivos);
+      }
+      setFotosPreviewEquipo(previews);
+    })();
+    return () => {
+      cancelado = true;
+    };
+  }, [cargarCatalogo, aplicarFormulario]);
 
   // Setear inspector
   useEffect(() => {
@@ -950,57 +1092,210 @@ export default function InspeccionEquiposPage() {
     }
   }, [user, inspector]);
 
-  // Guardar borrador automáticamente con debounce de 1.5 s
+  // Instantánea del formulario tal como se guarda en el borrador
+  const construirBorrador = (): BorradorData => {
+    const inspeccionesData: Record<string, InspeccionDataGuardada> = {};
+    inspecciones.forEach((i) => {
+      inspeccionesData[i.equipoId] = {
+        criteriosComunes: i.criteriosComunes,
+        criteriosExtintor: i.criteriosExtintor,
+        criteriosCamilla: i.criteriosCamilla,
+        elementosBotiquin: i.elementosBotiquin,
+        criteriosExtintorDetalle: i.criteriosExtintorDetalle,
+        infoExtintor: i.infoExtintor,
+        elementosKit: i.elementosKit,
+        verificacionesKit: i.verificacionesKit,
+        elementosCamilla: i.elementosCamilla,
+        fechaVencimiento: i.fechaVencimiento,
+        observaciones: i.observaciones,
+      };
+    });
+    return {
+      version: BORRADOR_VERSION,
+      savedAt: new Date().toISOString(),
+      fechaInspeccion,
+      inspector,
+      inspeccionesData,
+      firmasAreas,
+      firmaSST,
+      firmaCOPASST,
+      areasGuardadas: [...areasGuardadas],
+      fotos: fotosBorrador,
+      enlacesFirma,
+      firmasRemotas,
+    };
+  };
+
+  // Envía al servidor la última versión pendiente. Si ya hay un envío en
+  // curso, ese mismo envío recoge la versión nueva al terminar
+  const enviarAlServidor = useCallback(async (keepalive = false) => {
+    if (envioEnCursoRef.current) return envioEnCursoRef.current;
+    const tarea = (async () => {
+      while (borradorPendienteRef.current && !finalizadaRef.current) {
+        const data = borradorPendienteRef.current;
+        setEstadoNube("guardando");
+        const ok = await guardarBorradorServidor(data, keepalive);
+        if (!ok) {
+          setEstadoNube("sin-conexion");
+          return;
+        }
+        if (borradorPendienteRef.current === data) borradorPendienteRef.current = null;
+        setEstadoNube("guardado");
+        setBorradorGuardadoEn(new Date(data.savedAt));
+      }
+    })();
+    envioEnCursoRef.current = tarea;
+    try {
+      await tarea;
+    } finally {
+      envioEnCursoRef.current = null;
+    }
+  }, []);
+
+  // Autoguardado con debounce de 1.5 s: localStorage y servidor
   useEffect(() => {
-    if (!cargaInicialLista.current) return;
+    if (!cargaInicialLista.current || finalizadaRef.current) return;
+    const data = construirBorrador();
+    const contenido = contenidoBorrador(data);
+    if (contenido === ultimoContenidoRef.current) return;
+    ultimoContenidoRef.current = contenido;
+    borradorPendienteRef.current = data;
     if (borradorTimer.current) clearTimeout(borradorTimer.current);
     borradorTimer.current = setTimeout(() => {
-      const inspeccionesData: Record<string, InspeccionDataGuardada> = {};
-      inspecciones.forEach((i) => {
-        inspeccionesData[i.equipoId] = {
-          criteriosComunes: i.criteriosComunes,
-          criteriosExtintor: i.criteriosExtintor,
-          criteriosCamilla: i.criteriosCamilla,
-          elementosBotiquin: i.elementosBotiquin,
-          criteriosExtintorDetalle: i.criteriosExtintorDetalle,
-          infoExtintor: i.infoExtintor,
-          elementosKit: i.elementosKit,
-          verificacionesKit: i.verificacionesKit,
-          elementosCamilla: i.elementosCamilla,
-          fechaVencimiento: i.fechaVencimiento,
-          observaciones: i.observaciones,
-        };
-      });
-      const data: BorradorData = {
-        version: BORRADOR_VERSION,
-        savedAt: new Date().toISOString(),
-        fechaInspeccion,
-        inspector,
-        inspeccionesData,
-        firmasAreas,
-        firmaSST,
-        firmaCOPASST,
-        areasGuardadas: [...areasGuardadas],
-        fotosBase64,
-      };
-      guardarBorrador(data);
-      setBorradorGuardadoEn(new Date());
+      borradorTimer.current = null;
+      guardarBorradorLocal(data);
+      void enviarAlServidor();
     }, 1500);
-    return () => {
-      if (borradorTimer.current) clearTimeout(borradorTimer.current);
-    };
-  }, [inspecciones, firmasAreas, firmaSST, firmaCOPASST, fechaInspeccion, inspector, areasGuardadas, fotosBase64]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [inspecciones, firmasAreas, firmaSST, firmaCOPASST, fechaInspeccion, inspector, areasGuardadas, fotosBorrador, enlacesFirma, firmasRemotas]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Limpiar borrador y reiniciar formulario
-  const limpiarBorrador = useCallback(() => {
-    eliminarBorrador();
+  // Si la página se oculta (cambio de app, cierre de pestaña) o se sale de
+  // ella, se envía en ese momento lo que esté esperando el debounce
+  useEffect(() => {
+    const vaciar = () => {
+      if (finalizadaRef.current || !borradorPendienteRef.current) return;
+      if (borradorTimer.current) {
+        clearTimeout(borradorTimer.current);
+        borradorTimer.current = null;
+      }
+      guardarBorradorLocal(borradorPendienteRef.current);
+      void enviarAlServidor(true);
+    };
+    const alCambiarVisibilidad = () => {
+      if (document.visibilityState === "hidden") vaciar();
+    };
+    window.addEventListener("pagehide", vaciar);
+    document.addEventListener("visibilitychange", alCambiarVisibilidad);
+    return () => {
+      window.removeEventListener("pagehide", vaciar);
+      document.removeEventListener("visibilitychange", alCambiarVisibilidad);
+      vaciar();
+    };
+  }, [enviarAlServidor]);
+
+  // Reintentos: al volver la conexión y cada 20 s mientras falte algo por subir
+  const fotosPorSubir = Object.keys(fotosEquipo).filter((id) => !fotosBorrador[id]).length;
+  useEffect(() => {
+    const alConectar = () => setReintento((n) => n + 1);
+    window.addEventListener("online", alConectar);
+    return () => window.removeEventListener("online", alConectar);
+  }, []);
+  useEffect(() => {
+    if (inspeccionFinalizada) return;
+    if (estadoNube !== "sin-conexion" && fotosPorSubir === 0) return;
+    const id = setInterval(() => setReintento((n) => n + 1), 20_000);
+    return () => clearInterval(id);
+  }, [estadoNube, fotosPorSubir, inspeccionFinalizada]);
+  useEffect(() => {
+    if (reintento > 0 && borradorPendienteRef.current) void enviarAlServidor();
+  }, [reintento, enviarAlServidor]);
+
+  // Sube a S3 las fotos que aún no tienen key
+  useEffect(() => {
+    if (finalizadaRef.current) return;
+    for (const [equipoId, file] of Object.entries(fotosEquipo)) {
+      if (fotosBorrador[equipoId] || subiendoFotosRef.current.has(equipoId)) continue;
+      subiendoFotosRef.current.add(equipoId);
+      subirFotoBorradorS3(equipoId, file).then((foto) => {
+        subiendoFotosRef.current.delete(equipoId);
+        if (!foto) return; // se reintenta
+        // Se quitó o cambió mientras subía, o la inspección ya se guardó con el archivo
+        if (fotosEquipoRef.current[equipoId] !== file || finalizadaRef.current) {
+          borrarFotoBorradorS3(foto.key);
+          return;
+        }
+        setFotosBorrador((prev) => ({ ...prev, [equipoId]: foto }));
+      });
+    }
+  }, [fotosEquipo, fotosBorrador, reintento]);
+
+  // Cierra el borrador tras guardar la inspección completa. Las fotos se
+  // conservan: ya son la evidencia enlazada en Airtable
+  const cerrarBorrador = async () => {
+    finalizadaRef.current = true;
+    setInspeccionFinalizada(true);
+    if (borradorTimer.current) {
+      clearTimeout(borradorTimer.current);
+      borradorTimer.current = null;
+    }
+    borradorPendienteRef.current = null;
+    // Que un PUT en vuelo no vuelva a crear el borrador después del DELETE
+    await envioEnCursoRef.current;
+    eliminarBorradorLocal();
+    const ok = await eliminarBorradorServidor(true);
     setBorradorGuardadoEn(null);
+    setEstadoNube("inactivo");
+    if (!ok) {
+      setErrorMessage(
+        "La inspección se guardó, pero no se pudo cerrar el borrador en el servidor. Si vuelve a aparecer al abrir esta página, descártelo con el ícono de la papelera."
+      );
+    }
+  };
+
+  // Deja el formulario en blanco. Con borrarFotos también se borran de S3
+  const reiniciarFormulario = async (borrarFotos: boolean) => {
+    cargaInicialLista.current = false;
+    finalizadaRef.current = true; // bloquea autoguardado y subidas mientras se limpia
+    if (borradorTimer.current) {
+      clearTimeout(borradorTimer.current);
+      borradorTimer.current = null;
+    }
+    borradorPendienteRef.current = null;
+    await envioEnCursoRef.current;
+    eliminarBorradorLocal();
+    const ok = await eliminarBorradorServidor(!borrarFotos);
+
+    Object.values(fotosPreviewEquipo).forEach((u) => {
+      if (u.startsWith("blob:")) URL.revokeObjectURL(u);
+    });
     setFotosEquipo({});
     setFotosPreviewEquipo({});
-    setFotosBase64({});
-    cargaInicialLista.current = false;
-    fetchEquipos();
-  }, [fetchEquipos]);
+    setFotosBorrador({});
+    setBorradorGuardadoEn(null);
+    setEstadoNube("inactivo");
+    ultimoContenidoRef.current = null;
+    setPageState("idle");
+    setErrorMessage(ok ? null : "No se pudo borrar el borrador del servidor (¿sin conexión?). Se reemplazará en el próximo guardado.");
+
+    setLoading(true);
+    const equipos = await cargarCatalogo();
+    if (!equipos) setErrorMessage("Error al cargar los equipos de emergencia. Recargue la página.");
+    aplicarFormulario(equipos ?? [], null);
+    finalizadaRef.current = false;
+    setInspeccionFinalizada(false);
+    cargaInicialLista.current = true;
+    setLoading(false);
+  };
+
+  const descartarBorrador = () => {
+    if (
+      !window.confirm(
+        "¿Descartar el borrador? Se borrarán las respuestas, firmas y fotos de esta inspección. Esta acción no se puede deshacer."
+      )
+    ) {
+      return;
+    }
+    void reiniciarFormulario(true);
+  };
 
   // Filtrar inspecciones
   const inspeccionesFiltradas = inspecciones.filter((i) => {
@@ -1512,10 +1807,10 @@ export default function InspeccionEquiposPage() {
         const nuevasAreasGuardadas = new Set([...areasGuardadas, area]);
         setAreasGuardadas(nuevasAreasGuardadas);
         setErrorMessage(null);
-        // Si todas las áreas están guardadas, limpiar el borrador
+        // Si todas las áreas están guardadas, la inspección quedó completa:
+        // se cierra el borrador. Si no, el autoguardado registra el área
         if (nuevasAreasGuardadas.size >= areas.length && areas.length > 0) {
-          eliminarBorrador();
-          setBorradorGuardadoEn(null);
+          await cerrarBorrador();
         }
         // Mostrar mensaje de éxito temporal
         setPageState("success");
@@ -1891,8 +2186,10 @@ export default function InspeccionEquiposPage() {
         return;
       }
 
-      // Recargar la lista de equipos para reflejar los cambios
-      await fetchEquipos();
+      // Recargar la lista de equipos conservando lo ya diligenciado
+      const enCurso = construirBorrador();
+      const equipos = await cargarCatalogo();
+      if (equipos) aplicarFormulario(equipos, enCurso);
       cerrarModalEquipo();
     } catch {
       setErrorMessage("Error de conexión al guardar el equipo");
@@ -2086,10 +2383,27 @@ export default function InspeccionEquiposPage() {
       if (json.success) {
         // Subir fotos de equipos en segundo plano (no bloquea el éxito)
         const detalleMap: { equipoRecordId: string; detalleRecordId: string | null }[] = json.data?.detalleMap ?? [];
-        if (detalleMap.length > 0 && Object.keys(fotosEquipo).length > 0) {
+        if (
+          detalleMap.length > 0 &&
+          (Object.keys(fotosEquipo).length > 0 || Object.keys(fotosBorrador).length > 0)
+        ) {
           (async () => {
             for (const entry of detalleMap) {
               if (!entry.detalleRecordId) continue;
+              // Foto que ya está en S3 (subida con el borrador): solo se enlaza
+              const enS3 = fotosBorrador[entry.equipoRecordId];
+              if (enS3) {
+                try {
+                  await fetch("/api/inspecciones-equipos/foto-equipo", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ detalleRecordId: entry.detalleRecordId, s3Key: enS3.key }),
+                  });
+                } catch (photoErr) {
+                  console.error("Error enlazando foto de equipo:", photoErr);
+                }
+                continue;
+              }
               const foto = fotosEquipo[entry.equipoRecordId];
               if (!foto) continue;
               try {
@@ -2117,11 +2431,9 @@ export default function InspeccionEquiposPage() {
             }
           })();
         }
-        // Inspección completa guardada → eliminar borrador
-        eliminarBorrador();
-        setBorradorGuardadoEn(null);
-        setFotosBase64({});
+        // Inspección completa guardada → cerrar el borrador
         setPageState("success");
+        await cerrarBorrador();
       } else {
         throw new Error(json.message || "Error al guardar la inspección");
       }
@@ -2187,17 +2499,35 @@ export default function InspeccionEquiposPage() {
                 <span className="hidden sm:inline">Historial</span>
               </button>
               
-              {/* Indicador de borrador guardado */}
-              {borradorGuardadoEn && (
-                <div className="hidden sm:flex items-center gap-2">
-                  <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/25">
-                    <Clock size={12} className="text-amber-400" />
-                    <span className="text-[11px] text-amber-300 font-medium">
-                      Borrador guardado {borradorGuardadoEn.toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" })}
-                    </span>
-                  </div>
+              {/* Estado del borrador: en el servidor, guardando o solo local */}
+              {!inspeccionFinalizada && (estadoNube !== "inactivo" || borradorGuardadoEn || fotosPorSubir > 0) && (
+                <div className="flex items-center gap-2">
+                  {(() => {
+                    const hora = borradorGuardadoEn?.toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" });
+                    const fotos = fotosPorSubir > 0 ? ` · ${fotosPorSubir} foto${fotosPorSubir === 1 ? "" : "s"} por subir` : "";
+                    const vista =
+                      estadoNube === "guardando"
+                        ? { texto: "Guardando borrador…", icono: <Loader2 size={12} className="animate-spin text-sky-300" />, clase: "bg-sky-500/15 border-sky-500/25 text-sky-200" }
+                        : estadoNube === "sin-conexion"
+                          ? { texto: "Sin conexión · guardado solo en este equipo", icono: <CloudOff size={12} className="text-amber-400" />, clase: "bg-amber-500/15 border-amber-500/25 text-amber-300" }
+                          : fotosPorSubir > 0
+                            ? { texto: "Subiendo fotos", icono: <Loader2 size={12} className="animate-spin text-sky-300" />, clase: "bg-sky-500/15 border-sky-500/25 text-sky-200" }
+                            : { texto: `Borrador guardado en el servidor${hora ? ` ${hora}` : ""}`, icono: <Cloud size={12} className="text-emerald-400" />, clase: "bg-emerald-500/15 border-emerald-500/25 text-emerald-300" };
+                    return (
+                      <div
+                        className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border ${vista.clase}`}
+                        title={`${vista.texto}${fotos}`}
+                      >
+                        {vista.icono}
+                        <span className="hidden sm:inline text-[11px] font-medium">
+                          {vista.texto}
+                          {fotos}
+                        </span>
+                      </div>
+                    );
+                  })()}
                   <button
-                    onClick={limpiarBorrador}
+                    onClick={descartarBorrador}
                     title="Descartar borrador y reiniciar formulario"
                     className="p-1.5 rounded-lg bg-white/10 hover:bg-red-500/20 text-white/50 hover:text-red-300 border border-white/15 hover:border-red-500/30 transition-all"
                   >
@@ -2218,10 +2548,10 @@ export default function InspeccionEquiposPage() {
               
               <button
                 onClick={guardarInspeccion}
-                disabled={pageState === "saving" || !todosInspeccionados || !todasLasFirmas}
+                disabled={pageState === "saving" || inspeccionFinalizada || !todosInspeccionados || !todasLasFirmas}
                 className="flex items-center gap-2 px-4 py-2 rounded-lg bg-red-500 hover:bg-red-600 text-white disabled:opacity-50 disabled:cursor-not-allowed transition-all"
                 title={
-                  areasGuardadas.size === areas.length && areas.length > 0
+                  inspeccionFinalizada || (areasGuardadas.size === areas.length && areas.length > 0)
                     ? "Todas las áreas ya fueron guardadas"
                     : !todosInspeccionados 
                       ? `Faltan ${totalEquipos - equiposInspeccionados} equipos por inspeccionar` 
@@ -2258,7 +2588,19 @@ export default function InspeccionEquiposPage() {
           </div>
         )}
 
-        {pageState === "success" && (
+        {inspeccionFinalizada ? (
+          <div className="flex flex-wrap items-center gap-3 p-4 rounded-xl bg-green-500/20 border border-green-500/30 text-white">
+            <CheckCircle className="w-5 h-5 text-green-400" />
+            <p>Inspección guardada exitosamente. El borrador quedó cerrado.</p>
+            <button
+              onClick={() => void reiniciarFormulario(false)}
+              className="ml-auto flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 border border-white/20 text-sm transition-all"
+            >
+              <Plus size={16} />
+              Iniciar nueva inspección
+            </button>
+          </div>
+        ) : pageState === "success" && (
           <div className="flex items-center gap-3 p-4 rounded-xl bg-green-500/20 border border-green-500/30 text-white">
             <CheckCircle className="w-5 h-5 text-green-400" />
             <p>Inspección guardada exitosamente</p>
@@ -3008,20 +3350,34 @@ export default function InspeccionEquiposPage() {
                             {/* Foto de evidencia del equipo */}
                             <div className="mt-3 pt-3 border-t border-white/10">
                               <div className="flex items-center gap-3">
-                                {fotosPreviewEquipo[insp.equipoId] ? (
+                                {fotosPreviewEquipo[insp.equipoId] || fotosBorrador[insp.equipoId] ? (
                                   <div className="relative group w-16 h-16 rounded-lg overflow-hidden border border-white/20 shrink-0">
-                                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                                    <img src={fotosPreviewEquipo[insp.equipoId]} alt="Evidencia" className="w-full h-full object-cover" />
+                                    {fotosPreviewEquipo[insp.equipoId] ? (
+                                      // eslint-disable-next-line @next/next/no-img-element
+                                      <img src={fotosPreviewEquipo[insp.equipoId]} alt="Evidencia" className="w-full h-full object-cover" />
+                                    ) : (
+                                      <div className="w-full h-full flex flex-col items-center justify-center bg-white/5 text-white/50" title="Foto guardada en el servidor">
+                                        <Camera className="w-4 h-4" />
+                                        <span className="text-[9px] mt-0.5">Guardada</span>
+                                      </div>
+                                    )}
+                                    {fotosEquipo[insp.equipoId] && !fotosBorrador[insp.equipoId] && (
+                                      <div className="absolute bottom-0 inset-x-0 bg-black/60 flex justify-center py-0.5" title="Subiendo al servidor">
+                                        <Loader2 className="w-3 h-3 text-white animate-spin" />
+                                      </div>
+                                    )}
                                     <button
                                       type="button"
                                       onClick={() => {
-                                        // Solo revocar si es un object URL (no base64)
+                                        // Solo revocar si es un object URL (no base64 ni URL firmada)
                                         if (fotosPreviewEquipo[insp.equipoId]?.startsWith('blob:')) {
                                           URL.revokeObjectURL(fotosPreviewEquipo[insp.equipoId]);
                                         }
+                                        const keySubida = fotosBorrador[insp.equipoId]?.key;
+                                        if (keySubida) borrarFotoBorradorS3(keySubida);
                                         setFotosEquipo((prev) => { const n = { ...prev }; delete n[insp.equipoId]; return n; });
                                         setFotosPreviewEquipo((prev) => { const n = { ...prev }; delete n[insp.equipoId]; return n; });
-                                        setFotosBase64((prev) => { const n = { ...prev }; delete n[insp.equipoId]; return n; });
+                                        setFotosBorrador((prev) => { const n = { ...prev }; delete n[insp.equipoId]; return n; });
                                       }}
                                       className="absolute inset-0 flex items-center justify-center bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity"
                                     >
@@ -3042,15 +3398,7 @@ export default function InspeccionEquiposPage() {
                                           guardarEnGaleria(file);
                                           setFotosEquipo((prev) => ({ ...prev, [insp.equipoId]: file }));
                                           setFotosPreviewEquipo((prev) => ({ ...prev, [insp.equipoId]: URL.createObjectURL(file) }));
-                                          // Leer como base64 para guardar en borrador
-                                          const reader = new FileReader();
-                                          reader.onload = (ev) => {
-                                            const dataUrl = ev.target?.result as string;
-                                            if (dataUrl) {
-                                              setFotosBase64((prev) => ({ ...prev, [insp.equipoId]: { dataUrl, name: file.name, type: file.type } }));
-                                            }
-                                          };
-                                          reader.readAsDataURL(file);
+                                          // La sube a S3 el efecto de fotos pendientes
                                         }
                                         e.target.value = "";
                                       }}

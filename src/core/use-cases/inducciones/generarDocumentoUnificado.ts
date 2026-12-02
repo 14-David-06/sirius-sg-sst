@@ -42,6 +42,7 @@ import {
 } from "@/infrastructure/config/awsS3";
 import { induccionesModuleConfig } from "@/infrastructure/config/airtableInducciones";
 import type { RegistroInduccion } from "@/shared/types/inducciones";
+import { leerDetalleEvaluacion } from "@/lib/inducciones/evaluacion";
 
 // ── Tipos de entrada ────────────────────────────────────────
 
@@ -493,6 +494,11 @@ export async function generarDocumentoUnificado(
     throw new Error("Inducción no encontrada");
   }
 
+  // La evaluación aprobada y calificada en el servidor manda sobre la que trae el cliente
+  const evaluacionGuardada =
+    registro.estadoEvaluacion === "Aprobada" ? leerDetalleEvaluacion(registro.detalleEvaluacion) : null;
+  const evaluacionFinal: EvaluacionInput | null = evaluacionGuardada ?? evaluacion;
+
   const firmaEmpleadoFinal =
     firmaEmpleadoDataUrl || extraerFirmaDataUrl(registro.firmaUrl) || null;
   const firmaResponsableFinal =
@@ -501,7 +507,7 @@ export async function generarDocumentoUnificado(
   const pdfBuffer = construirDocumentoUnificadoPdf(
     registro,
     constancia,
-    evaluacion,
+    evaluacionFinal,
     firmaEmpleadoFinal,
     firmaResponsableFinal
   );
@@ -512,7 +518,7 @@ export async function generarDocumentoUnificado(
   if (guardarSnapshot) {
     documentoSnapshotUrl = await guardarSnapshotDocumento(registro, {
       constancia,
-      evaluacion,
+      evaluacion: evaluacionFinal,
       firmaEmpleadoDataUrl: firmaEmpleadoFinal,
       createdAt: new Date().toISOString(),
     });

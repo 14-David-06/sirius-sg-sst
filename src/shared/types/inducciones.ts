@@ -37,6 +37,7 @@ export const RegistroInduccionSchema = z.object({
   evaluacionId: z.string().optional().nullable(),
   puntajeEvaluacion: z.number().min(0).max(100).optional().nullable(),
   estadoEvaluacion: EstadoEvaluacionEnum,
+  detalleEvaluacion: z.string().optional().nullable(), // JSON: ResultadoEvaluacionInduccion
   firmaUrl: z.string().url().optional().nullable(),
   firmaResponsableSST: z.string().optional().nullable(), // Firma cifrada del responsable SST
   certificadoUrl: z.string().url().optional().nullable(),
@@ -98,6 +99,7 @@ export const ActualizarInduccionDTOSchema = z.object({
   evaluacionId: z.string().optional().nullable(),
   puntajeEvaluacion: z.number().min(0).max(100).optional().nullable(),
   estadoEvaluacion: EstadoEvaluacionEnum.optional(),
+  detalleEvaluacion: z.string().optional().nullable(), // JSON: ResultadoEvaluacionInduccion
   firmaUrl: z.string().url().optional().nullable(),
   firmaResponsableSST: z.string().optional().nullable(), // Firma cifrada del responsable SST
   certificadoUrl: z.string().url().optional().nullable(),

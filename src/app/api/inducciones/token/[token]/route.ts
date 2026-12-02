@@ -5,6 +5,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { induccionesRepository } from "@/infrastructure/repositories/airtableInduccionesRepository";
+import { leerDetalleEvaluacion } from "@/lib/inducciones/evaluacion";
 
 // GET /api/inducciones/token/[token]
 export async function GET(
@@ -139,6 +140,15 @@ export async function GET(
         fechaRealizacion: induccion.fechaRealizacion,
         responsableSST: induccion.responsableSST,
         fechaIngreso: fechaIngreso, // Fecha de Nómina
+        // Si ya aprobó, la pantalla de firma salta el contenido y la evaluación
+        evaluacion: {
+          estado: induccion.estadoEvaluacion,
+          puntaje: induccion.puntajeEvaluacion ?? null,
+          resultado:
+            induccion.estadoEvaluacion === "Aprobada"
+              ? leerDetalleEvaluacion(induccion.detalleEvaluacion)
+              : null,
+        },
       },
     });
   } catch (error: any) {
